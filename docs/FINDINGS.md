@@ -120,6 +120,53 @@ few dozen upgrades after a deposit, never high chances, and stop when that windo
 any way to win without depositing. The boost is tied to deposits, which suggests a retention mechanism the site
 controls and can change without notice. Item values are the site's prices, not market prices.
 
+## 8. Users online, the weekly event and the biggest win (checked 2026-11-26)
+
+Data: the monitor's counter samples (`monitor_volume`, about one a minute, 2026-11-14 to 2026-11-26), the
+monitor's sampled rows, and the account's synced history. Times are Finland time (UTC+2).
+
+**Normal night.** Online falls from about 5,500 in the evening to about 1,100-1,400 between 03:00 and 06:00. The
+drop line's gold share dips at the same hours, because fewer big drops reach the line when fewer people play.
+
+**Hourly step.** Every hour online rises by about 300 at :01-:02 and falls by about 300 at :18-:19. Upgrades per
+minute do not change with it. It looks like a 17-minute event each hour.
+
+**Weekly Wednesday event.** On the nights of Nov 17→18 and Nov 24→25 (both Tuesday to Wednesday) online did not
+fall as usual:
+
+| Night | Lowest online | Online 03-06 | Jump at 02:00 |
+|---|---|---|---|
+| Nov 17→18 | 1,929 | 2,306 | +1,256 at 02:01, back at 02:17 |
+| Nov 24→25 | 2,378 | 2,871 | +1,359 at 02:00, back at 02:18 |
+| Other nights | 1,081-1,327 | 1,095-1,644 | none |
+
+02:00 Finland time is 00:00 UTC, so the site has something weekly at Wednesday 00:00 UTC (a reset, giveaway or
+race). Upgrades per minute at night were about 1.7 times normal, so more real players were on. Between 01:00
+and 03:00, upgrades per 1,000 online fell to 490-580 (normal 720-900), so many of the extra users did not play.
+Both Wednesdays also had higher online all day.
+
+**Site freeze on Nov 25.** From 14:41 to 15:16 the site's upgrade counter did not move (35 minutes, the longest
+stop in the data). Case opens fell to about a third. Online jumped to about 8,000 during the freeze and stayed
+there. After the restart, upgrades ran at 2-3 times the normal rate for about half an hour.
+
+**Biggest win.** ★ Bayonet | Doppler Phase 2 (Factory New), 42,215.71, from a GTA VI case (6,500) at 15:32:02 on
+Wednesday Nov 25, 16 minutes after the restart. The last deposit before it was at 14:28, an hour earlier, so it
+was outside the deposit window in section 3. It was the 2nd of 3 GTA VI opens that day. 41,993.73 was withdrawn
+at 16:25.
+
+**Connection: none shown.** Other players did not get luckier around it:
+
+| Nov 25 | Upgrades | z (wins vs shown) | Case return |
+|---|---|---|---|
+| 12:00-14:41, before the freeze | 1,242 | −0.22 | 0.971 |
+| 15:16-16:30, after the restart | 699 | +1.38 | 0.795 |
+| 16:30-22:00 | 3,056 | +1.32 | 0.933 |
+| Whole day | 8,102 | −3.77 | 0.923 |
+
+The win falls on a weekly event day and right after the longest freeze. Both are real timing facts, but a
+single drop cannot show a pattern, and the odds did not loosen for others. To test it, compare this account's
+case return in the hour after each freeze, and on Wednesdays against other days, over more weeks.
+
 ## Limits of this analysis
 
 - One account. The pattern could differ for other accounts, and the site can change its logic at any time.
