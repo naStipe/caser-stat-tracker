@@ -30,7 +30,7 @@
 // Supabase writes failing, crashes, and a restart after the monitor was killed. The database
 // watchdog (pg_cron) alerts when the monitor stops reporting altogether.
 
-import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdir, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -66,6 +66,12 @@ export async function saveState(file, state) {
   await rename(tmp, file);
 }
 
+/** Size and free space (for non-root users), in bytes, of the disk that holds `dir`. */
+export async function readDiskSpace(dir) {
+  const s = await statfs(dir);
+  return { total: s.blocks * s.bsize, free: s.bavail * s.bsize };
+}
+
 const positive = (v, d) => (Number(v) > 0 ? Number(v) : d);
 
 /**
@@ -78,8 +84,10 @@ const positive = (v, d) => (Number(v) > 0 ? Number(v) : d);
  * @param {(ms: number) => Promise<void>} [o.sleep]  passed to the collector
  * @param {() => number} [o.now]
  * @param {Object} [o.options]  collector options on top of the env ones
+ * @param {(dir: string) => Promise<{ total: number, free: number }>} [o.diskSpace]  size and free space, in bytes,
+ *   of the disk holding the data folder (in Docker that is the server's own disk)
  */
-export async function createMonitor({ env, fetch: fetchFn, version, log = console.log, sleep, now = Date.now, options = {} }) {
+export async function createMonitor({ env, fetch: fetchFn, version, log = console.log, sleep, now = Date.now, options = {}, diskSpace = readDiskSpace }) {
   const startToken = (env.CASER_REFRESH_TOKEN || '').trim();
   const secret = (env.SUPABASE_SECRET_KEY || '').trim();
   const alertUrl = (env.ALERT_URL || '').trim() || null;
@@ -198,10 +206,11 @@ export async function createMonitor({ env, fetch: fetchFn, version, log = consol
   let cloudError = null;
   let cloudFails = 0;
   let lastPrune = -Infinity;
+  let disk = null;
 
   function statusObject() {
     const s = collector.status();
-    return { ...s, version, base, gapMs, startedAt, pending: state.pendingRows.length, pushed, cloudError, retentionDays, alerts: notifier.enabled(), reportedAt: now() };
+    return { ...s, version, base, gapMs, startedAt, pending: state.pendingRows.length, pushed, cloudError, retentionDays, disk, alerts: notifier.enabled(), reportedAt: now() };
   }
 
   let flushing = null;
@@ -232,6 +241,7 @@ export async function createMonitor({ env, fetch: fetchFn, version, log = consol
         lastPrune = now();
         await cloud.prune(now() - retentionDays * DAY);
       }
+      disk = await diskSpace(dir).catch(() => null);
       await cloud.status(statusObject());
       if (cloudFails >= CLOUD_FAILS_ALERT) report('info', 'supabase-ok', `Writing to Supabase works again after ${cloudFails} failed tries.`, { alert: true, force: true });
       cloudFails = 0;

@@ -640,8 +640,13 @@ export function monitorHealth(row, now) {
   if (s.pausedUntil && s.pausedUntil > now) return { level: 'warn', text: `Paused by the site (HTTP 429) until ${new Date(s.pausedUntil).toLocaleTimeString()}.`, at };
   if (s.cloudError) return { level: 'warn', text: `Running, but writing to Supabase failed: ${s.cloudError}`, at };
   if (s.errorStreak >= 5) return { level: 'warn', text: `Running, but requests keep failing (${s.errorStreak} in a row): ${s.error}`, at };
+  if (diskLow(s.disk)) return { level: 'warn', text: `Running, but the server's disk is almost full: ${fmtGB(s.disk.free)} free of ${fmtGB(s.disk.total)}.`, at };
   return { level: 'ok', text: 'Running.', at };
 }
+
+/** The server's disk counts as almost full under 10% or 2 GB free (the database grows by itself). */
+export const diskLow = (d) => !!d && d.total > 0 && (d.free < d.total * 0.1 || d.free < 2e9);
+export const fmtGB = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
 
 /**
  * Colour groups of the site's drop line (the live feed of big wins), best first, with the colours the site

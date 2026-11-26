@@ -161,7 +161,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
 import { CASE_RANGES, caseSlugFrom, caseSpec, caseReport, watchReport, playerIdFrom } from './case.js';
-import { RANGES, KINDS, windowsFor, pickWindow, rangeSpec, compareSpec, buildReport, monitorHealth, CHANCE_GROUPS, BANDS, PHASES, situation, PREDICT_WINDOWS, SHARED_WINDOWS, SHARED_DAYS, sharedShift, depositCheck, DEPOSIT_MIN_SEEN, FEED_TIERS, FEED_MIN_SEEN, WINDOWS, feedReport, arrivalShare, ARRIVAL_MIN_WINDOWS } from './view.js';
+import { RANGES, KINDS, windowsFor, pickWindow, rangeSpec, compareSpec, buildReport, monitorHealth, fmtGB, CHANCE_GROUPS, BANDS, PHASES, situation, PREDICT_WINDOWS, SHARED_WINDOWS, SHARED_DAYS, sharedShift, depositCheck, DEPOSIT_MIN_SEEN, FEED_TIERS, FEED_MIN_SEEN, WINDOWS, feedReport, arrivalShare, ARRIVAL_MIN_WINDOWS } from './view.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const root = document.getElementById('root');
@@ -939,6 +939,7 @@ function problemsSection() {
     ...(st.feedEveryMs ? [`drop feed every ${Math.round(st.feedEveryMs / 1000)} s`] : []),
     `${fmtInt(st.activeNow)} known players playing now`,
     `${fmtInt(st.players)} followed, ${fmtInt(st.queued)} waiting, ${fmtInt(st.known)} known, ${fmtInt(st.revisitsDue)} checks due, ${fmtInt(st.historyPages)} lists with history to read`,
+    ...(st.disk?.total ? [`server disk: ${fmtGB(st.disk.total - st.disk.free)} used, ${fmtGB(st.disk.free)} free of ${fmtGB(st.disk.total)} (${Math.round((1 - st.disk.free / st.disk.total) * 100)}% full)`] : []),
   ];
   const recent = events.slice(0, 12);
   return h('section', { class: ['health', health?.level ?? 'warn'] },

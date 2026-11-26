@@ -566,6 +566,7 @@ test('monitor: sends rows, volume and its status to Supabase, keeps tokens and s
     assert.equal(w.db.status.id, 1);
     assert.equal(w.db.status.status.running, false, 'the final report says it stopped');
     assert.equal(w.db.status.status.version, 'test');
+    assert.ok(w.db.status.status.disk.total > 0 && w.db.status.status.disk.free >= 0, 'the server disk size is reported');
     assert.ok(w.db.deletes.some((d) => d.startsWith('monitor_volume?ts=lt.')), 'old samples are pruned');
     assert.ok(!w.db.deletes.some((d) => d.startsWith('monitor_rows')), 'raw rows are left to the database');
     const state = JSON.parse(await readFile(join(dir, 'state.json'), 'utf8'));
@@ -915,6 +916,8 @@ test('dashboard view: monitor health from its last report', () => {
   assert.equal(monitorHealth({ updated_at: at(60000), status: { running: true, pausedUntil: now + 60000 } }, now).level, 'warn');
   assert.equal(monitorHealth({ updated_at: at(60000), status: { running: true, cloudError: 'x' } }, now).level, 'warn');
   assert.equal(monitorHealth({ updated_at: at(60000), status: { running: true, errorStreak: 6, error: 'fetch failed' } }, now).level, 'warn');
+  assert.equal(monitorHealth({ updated_at: at(60000), status: { running: true, disk: { total: 30e9, free: 17e9 } } }, now).level, 'ok');
+  assert.match(monitorHealth({ updated_at: at(60000), status: { running: true, disk: { total: 30e9, free: 1.5e9 } } }, now).text, /disk is almost full: 1\.5 GB free of 30\.0 GB/);
 });
 
 test('dashboard page: its script parses', async () => {
