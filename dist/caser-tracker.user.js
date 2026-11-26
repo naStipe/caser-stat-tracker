@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Caser Stat Tracker
 // @namespace    caser-stat-tracker
-// @version      0.16.0
+// @version      0.17.0
 // @description  Records your case opens and upgrades on caser.gg / caser.one and shows ROI, upgrade odds and factor statistics. Your events are stored on the tracker's server under a random sync key, which also computes the statistics; no site login or token is sent. Only item names go to CSFloat for prices.
 // @match        https://caser.gg/*
 // @match        https://www.caser.gg/*
@@ -18,7 +18,7 @@
 // @grant        GM_setClipboard
 // @grant        GM_openInTab
 // @connect      csfloat.com
-// @connect      hafnhxumrqyaljmciqqq.supabase.co
+// @connect      185-159-75-155.sslip.io
 // @connect      raw.githubusercontent.com
 // @connect      api.github.com
 // @noframes
@@ -1255,8 +1255,8 @@
   }
 
   // src/store/cloud-config.js
-  var CLOUD_URL = "https://hafnhxumrqyaljmciqqq.supabase.co";
-  var CLOUD_KEY = "sb_publishable_YufMC_UuweoYKj6PG-vAZA_9ZkYR6nD";
+  var CLOUD_URL = "https://185-159-75-155.sslip.io";
+  var CLOUD_KEY = "sb_publishable_21xYSfcJ6yxDglYRAEySbR_zKfl0koy";
 
   // src/store/cloud.js
   var PUSH_BATCH = 500;
@@ -6432,7 +6432,7 @@ Click for the sales chart.` : r.name;
   }
 
   // src/main.js
-  var VERSION = true ? "0.16.0" : "dev";
+  var VERSION = true ? "0.17.0" : "dev";
   var UPDATE_URL = true ? "https://raw.githubusercontent.com/naStipe/caser-stat-tracker/main/dist/caser-tracker.user.js" : null;
   var pageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   var site = location.hostname.replace(/^www\./, "");

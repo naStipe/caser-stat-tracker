@@ -5,7 +5,7 @@
 //   CASER_REFRESH_TOKEN   refresh token of the account the monitor uses (from that browser's localStorage)
 //   SUPABASE_SECRET_KEY   the project's secret key (sb_secret_…), or the legacy service_role key
 //   ALERT_URL             webhook for alerts (Discord, Telegram or ntfy, see notify.js); optional
-//   SUPABASE_URL          default https://hafnhxumrqyaljmciqqq.supabase.co
+//   SUPABASE_URL          default https://185-159-75-155.sslip.io
 //   RETENTION_DAYS        site counters, drop-line counts and events older than this are deleted, default 90
 //                         (raw rows: the database keeps 9 days of them and running totals for good)
 //   HISTORY_DAYS          how far back a found player's history is read, default 7
@@ -40,7 +40,7 @@ import { createSite } from './site.js';
 import { createCloud } from './cloud.js';
 import { createNotifier } from './notify.js';
 
-export const DEFAULT_SUPABASE_URL = 'https://hafnhxumrqyaljmciqqq.supabase.co';
+export const DEFAULT_SUPABASE_URL = 'https://185-159-75-155.sslip.io';
 const FLUSH_EVERY_MS = 60 * 1000;
 const LOG_EVERY_MS = 5 * 60 * 1000;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;

@@ -1,0 +1,28 @@
+# Local override for this server: only the parts the caser tracker uses
+# (Postgres, PostgREST, Auth, Edge Functions, the API gateway and Caddy for HTTPS).
+# Start with: docker compose up -d db auth rest functions api-gw caddy
+services:
+  api-gw:
+    depends_on: !reset {}
+  caddy:
+    depends_on: !override
+      api-gw:
+        condition: service_healthy
+  auth:
+    mem_limit: 128m
+  rest:
+    mem_limit: 128m
+  db:
+    mem_limit: 900m
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+      - -c
+      - log_min_messages=fatal
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - max_connections=60

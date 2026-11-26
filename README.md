@@ -79,7 +79,7 @@ lacks (once per domain, resumable) and then deletes the browser's copy and the o
 `supabase/functions/stats` is a Supabase Edge Function that runs the statistics. Its code is
 `src/server/views.js`, which calls the same `src/stats` modules the tests cover; `npm run build` bundles it
 into `supabase/functions/stats/lib.js`. Deploy with
-`npx supabase functions deploy stats --no-verify-jwt --project-ref hafnhxumrqyaljmciqqq` (the script sends the
+copying `index.ts` and `lib.js` to `/root/db/volumes/functions/stats/` on the server (self-hosted Supabase, see `selfhost/README.md`; the script sends the
 publishable key, which is not a JWT). Results are cached per sync key until its events change, and per build,
 so a deploy never serves answers from older code.
 
