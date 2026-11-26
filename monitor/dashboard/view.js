@@ -150,13 +150,58 @@ const sumRows = (rows) => {
   return out;
 };
 
+/** Fewest players a window needs before its index counts: with fewer, one player's habits are the whole window. */
+export const MIN_WINDOW_PLAYERS = 5;
+const Z95 = 1.959964;
+
+/**
+ * The players behind one window of the comparison report: pl rows [bucket, kind (0 upgrade, 1 case), player, n,
+ * observed, expected] with bucket in [from, to). Gives the player count and the sum of squared per-player
+ * (observed - expected), or null when the report did not send them.
+ */
+export function windowPlayers(pl, kind, from, to) {
+  if (!Array.isArray(pl)) return null;
+  const k = kind === 'case' ? 1 : 0;
+  const per = new Map();
+  for (const r of pl) {
+    if (r[1] !== k || !(r[0] >= from && r[0] < to)) continue;
+    const a = per.get(r[2]) ?? { n: 0, obs: 0, exp: 0 };
+    a.n += n0(r[3]);
+    a.obs += n0(r[4]);
+    a.exp += n0(r[5]);
+    per.set(r[2], a);
+  }
+  let ss = 0, top = 0, n = 0;
+  for (const a of per.values()) {
+    ss += (a.obs - a.exp) ** 2;
+    top = Math.max(top, a.n);
+    n += a.n;
+  }
+  return { players: per.size, ss, top, n };
+}
+
+/**
+ * An index whose range counts each player as one draw: every upgrade or open is a separate draw only if players
+ * play independently, and one player's streak of cheap opens is not. The standard error is the larger of the
+ * per-row one and the one clustered by player (with the few-clusters correction G / (G - 1)); the index is left
+ * out ('thin') when fewer than MIN_WINDOW_PLAYERS players made it.
+ */
+export function clusterIndex(ix, wp) {
+  if (!wp) return { ...ix, players: null, thin: false };
+  const g = wp.players;
+  const thin = g < MIN_WINDOW_PLAYERS;
+  if (!(ix?.exp > 0) || !(g > 1)) return { ...ix, players: g, thin, top: wp.top };
+  const se = Math.max(ix.se ?? 0, Math.sqrt((g / (g - 1)) * wp.ss) / ix.exp);
+  return { ...ix, se, ci: [Math.max(0, ix.index - Z95 * se), ix.index + Z95 * se], players: g, thin, top: wp.top };
+}
+
 /**
  * An index against 1 (normal): verdict 'better' | 'worse' | 'same' | 'few', as compareIndex, and how unusual it
  * is: 'noise' (|z| under 2), 'mild' (2 to 3: checked every 30 minutes, about 2 a day happen by chance) or
  * 'strong' (3 and more: about one a week by chance).
  */
 export function againstNormal(ix, { minExp = 5, minN = 30 } = {}) {
-  if (!(ix?.n >= minN) || !(ix.exp >= minExp) || !(ix.se > 0)) return { ...ix, z: null, p: null, verdict: 'few', strength: 'few' };
+  if (!(ix?.n >= minN) || !(ix.exp >= minExp) || !(ix.se > 0) || ix.thin) return { ...ix, z: null, p: null, verdict: 'few', strength: 'few' };
   const z = (ix.index - 1) / ix.se;
   const p = 2 * (1 - normCdf(Math.abs(z)));
   const strength = Math.abs(z) >= 3 ? 'strong' : Math.abs(z) >= 2 ? 'mild' : 'noise';
@@ -526,7 +571,7 @@ export function buildReport({ report, cmp, week = null, predict = null, heatRepo
     const inPart = (from, to) => c.filter((r) => Number(r.bucket) >= from && Number(r.bucket) < to);
     const sr = sumRows(inPart(settled.at - len, settled.at));
     const sb = sumRows(inPart(settled.at - 4 * len, settled.at - len));
-    const ri = rowIndex(kind, sr);
+    const ri = clusterIndex(rowIndex(kind, sr), windowPlayers(cmp?.pl, kind, settled.at - len, settled.at));
     const bi = rowIndex(kind, sb);
     out.compare[kind] = { ...againstNormal(ri), from: settled.at - len, to: settled.at, before: compareIndex(rowCounts(kind, sr), rowCounts(kind, sb)), base: bi };
     out.compareMoney[kind] = compareRatios(
@@ -538,8 +583,8 @@ export function buildReport({ report, cmp, week = null, predict = null, heatRepo
     const points = [];
     for (let t = cs.to - GLANCE_SPAN; t <= cs.to; t += STEP) {
       const end = Math.min(t, now);
-      const ix = rowIndex(kind, sumRows(inPart(t - len, t)));
-      points.push({ t: end, index: ix.n >= 20 ? ix.index : null, ci: ix.n >= 20 ? ix.ci : null, n: ix.n, provisional: t > settled.at });
+      const ix = clusterIndex(rowIndex(kind, sumRows(inPart(t - len, t))), windowPlayers(cmp?.pl, kind, t - len, t));
+      points.push({ t: end, index: ix.n >= 20 ? ix.index : null, ci: ix.n >= 20 ? ix.ci : null, n: ix.n, players: ix.players, thin: !!ix.thin, provisional: t > settled.at });
     }
     out.glance[kind] = { points, from: cs.to - GLANCE_SPAN, to: now };
 

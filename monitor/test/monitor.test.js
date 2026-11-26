@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CasePrices, upgradeRows, caseRows, feedDrops, feedTier, feedItems, feedSample, volumeSample, hashUser } from '../src/parse.js';
 import { aggregate, ratioOf, compareRatios, combine, volumeRates, pulseSummary, pulseWindows, indexOf, compareIndex, HOUR } from '../dashboard/stats.js';
-import { rangeSpec, onlineSeries, buildReport, monitorHealth, compareSpec, windowsFor, pickWindow, settledAt, againstNormal, persistence, situation, dailyPattern, sumsToSeries, sharedShift, depositCheck, STEP, DEFAULT_LAG, tailCounts, arrivalShare } from '../dashboard/view.js';
+import { rangeSpec, onlineSeries, buildReport, monitorHealth, compareSpec, windowsFor, pickWindow, settledAt, againstNormal, persistence, situation, dailyPattern, sumsToSeries, sharedShift, depositCheck, STEP, DEFAULT_LAG, tailCounts, arrivalShare, windowPlayers, clusterIndex, MIN_WINDOW_PLAYERS } from '../dashboard/view.js';
 import { createCollector, HttpError, fieldNames } from '../src/collector.js';
 import { createSite, jwtExpiry } from '../src/site.js';
 import { createCloud } from '../src/cloud.js';
@@ -1411,4 +1411,33 @@ test('online chart: fine buckets aligned to the range, gaps filled, stalled step
   assert.equal(rows.length, (spec.online.to - spec.online.from) / spec.online.bucket);
   assert.equal(rows[0].online, null);
   assert.deepEqual(rows[1], { bucket: spec.online.from + spec.online.bucket, samples: 13, online: 7759.2, min: 7533, max: 8200, stalled: 13 });
+});
+
+test('players: a window made by a few players is greyed out and a lopsided one gets a wider range', () => {
+  const T = 1_800_000_000_000;
+  // pl rows: [bucket, kind (0 upgrade, 1 case), player, n, observed, expected]
+  const one = [[T, 1, 'aaaa', 300, 0, 100]];
+  assert.deepEqual(windowPlayers(one, 'case', T, T + 300000), { players: 1, ss: 10000, top: 300, n: 300 });
+  assert.equal(windowPlayers(one, 'upgrade', T, T + 300000).players, 0, 'other kind is not counted');
+  assert.equal(windowPlayers(one, 'case', T + 300000, T + 600000).players, 0, 'other window is not counted');
+  assert.equal(windowPlayers(undefined, 'case', T, T + 1), null, 'an old report without players');
+
+  const ix = { n: 304, obs: 6, exp: 100, v: 60, index: 0.06, se: Math.sqrt(60) / 100, ci: [0, 0.2] };
+  assert.equal(clusterIndex(ix, windowPlayers(one, 'case', T, T + 300000)).thin, true, 'one player is thin');
+  assert.equal(clusterIndex(ix, null).thin, false, 'no player data keeps the index as it was');
+  assert.equal(againstNormal(clusterIndex(ix, windowPlayers(one, 'case', T, T + 300000))).strength, 'few');
+
+  // 6 players, one of them most of the window: the clustered range is wider than the per-row one.
+  const six = [[T, 1, 'a', 250, 10, 100], ...['b', 'c', 'd', 'e', 'f'].map((u) => [T, 1, u, 10, 4, 4])];
+  const c = clusterIndex({ n: 300, obs: 30, exp: 120, v: 60, index: 0.25, se: Math.sqrt(60) / 120, ci: [0.1, 0.4] }, windowPlayers(six, 'case', T, T + 300000));
+  assert.equal(c.thin, false);
+  assert.equal(c.players, 6);
+  assert.ok(c.se > Math.sqrt(60) / 120 * 3, 'the lopsided player widens the range');
+  assert.ok(c.ci[1] - c.ci[0] > 0.4 - 0.1);
+
+  // An even window keeps the per-row range.
+  const even = ['a', 'b', 'c', 'd', 'e', 'f'].map((u) => [T, 1, u, 50, 17, 17.5]);
+  const e = clusterIndex({ n: 300, obs: 102, exp: 105, v: 70, index: 102 / 105, se: Math.sqrt(70) / 105, ci: [0.8, 1.1] }, windowPlayers(even, 'case', T, T + 300000));
+  assert.equal(e.se, Math.sqrt(70) / 105);
+  assert.equal(MIN_WINDOW_PLAYERS, 5);
 });

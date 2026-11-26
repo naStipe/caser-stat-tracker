@@ -161,7 +161,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
 import { CASE_RANGES, caseSlugFrom, caseSpec, caseReport, watchReport, playerIdFrom } from './case.js';
-import { RANGES, KINDS, windowsFor, pickWindow, rangeSpec, compareSpec, buildReport, monitorHealth, fmtGB, onlineSeries, STALL_STEPS, CHANCE_GROUPS, BANDS, PHASES, situation, PREDICT_WINDOWS, SHARED_WINDOWS, SHARED_DAYS, sharedShift, depositCheck, DEPOSIT_MIN_SEEN, FEED_TIERS, FEED_MIN_SEEN, WINDOWS, feedReport, arrivalShare, ARRIVAL_MIN_WINDOWS } from './view.js';
+import { RANGES, KINDS, windowsFor, pickWindow, rangeSpec, compareSpec, buildReport, monitorHealth, fmtGB, onlineSeries, STALL_STEPS, CHANCE_GROUPS, BANDS, PHASES, situation, PREDICT_WINDOWS, SHARED_WINDOWS, SHARED_DAYS, sharedShift, depositCheck, DEPOSIT_MIN_SEEN, FEED_TIERS, FEED_MIN_SEEN, WINDOWS, feedReport, arrivalShare, ARRIVAL_MIN_WINDOWS, MIN_WINDOW_PLAYERS } from './view.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const root = document.getElementById('root');
@@ -667,29 +667,40 @@ function glanceLine({ kind, width }) {
     else if (run.length) { runs.push(run); run = []; }
   }
   if (run.length) runs.push(run);
+  // Windows made by fewer than 5 players are grey and dashed, with no range band: one player's habits are the whole window.
+  const klass = (p) => (p.thin ? 'thin' : p.provisional ? 'tail' : 'solid');
+  const path = (list) => list.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.index).toFixed(1)}`).join('');
   for (const r of runs) {
-    const band = r.filter((p) => p.ci);
-    if (band.length > 1) {
-      const top = band.map((p) => `${x(p.t).toFixed(1)},${y(Math.min(hi, p.ci[1])).toFixed(1)}`);
-      const bottom = band.slice().reverse().map((p) => `${x(p.t).toFixed(1)},${y(Math.max(lo, p.ci[0])).toFixed(1)}`);
-      svg.append(s('polygon', { points: [...top, ...bottom].join(' '), fill: COLORS.line, 'fill-opacity': 0.12 }));
+    const chunks = [];
+    for (const p of r) {
+      const k = klass(p);
+      const cur = chunks.at(-1);
+      if (cur && cur.k === k) cur.pts.push(p);
+      else chunks.push({ k, pts: cur ? [cur.pts.at(-1), p] : [p] });
     }
-    const path = (list) => list.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.index).toFixed(1)}`).join('');
-    const solid = r.filter((p) => !p.provisional);
-    const tail = r.filter((p, i) => p.provisional || (r[i + 1] && r[i + 1].provisional));
-    if (solid.length > 1) svg.append(s('path', { d: path(solid), fill: 'none', stroke: COLORS.line, 'stroke-width': 2, 'stroke-linejoin': 'round' }));
-    if (tail.length > 1) svg.append(s('path', { d: path(tail), fill: 'none', stroke: COLORS.diag, 'stroke-width': 1.5, 'stroke-dasharray': '3 3' }));
+    for (const c of chunks) {
+      const band = c.pts.filter((p) => p.ci && !p.thin);
+      if (c.k !== 'thin' && band.length > 1) {
+        const top = band.map((p) => `${x(p.t).toFixed(1)},${y(Math.min(hi, p.ci[1])).toFixed(1)}`);
+        const bottom = band.slice().reverse().map((p) => `${x(p.t).toFixed(1)},${y(Math.max(lo, p.ci[0])).toFixed(1)}`);
+        svg.append(s('polygon', { points: [...top, ...bottom].join(' '), fill: COLORS.line, 'fill-opacity': 0.12 }));
+      }
+      if (c.pts.length < 2) continue;
+      svg.append(c.k === 'solid'
+        ? s('path', { d: path(c.pts), fill: 'none', stroke: COLORS.line, 'stroke-width': 2, 'stroke-linejoin': 'round' })
+        : s('path', { d: path(c.pts), fill: 'none', stroke: COLORS.diag, 'stroke-width': c.k === 'thin' ? 2 : 1.5, 'stroke-dasharray': c.k === 'thin' ? '2 3' : '3 3', 'stroke-linejoin': 'round' }));
+    }
   }
-  const last = pts.filter((p) => ok(p.index) && !p.provisional).at(-1);
+  const last = pts.filter((p) => ok(p.index) && !p.provisional && !p.thin).at(-1);
   if (last) svg.append(s('circle', { cx: x(last.t), cy: y(last.index), r: 3.5, fill: COLORS.line }));
   const readout = h('div', { class: 'readout small' });
-  const idle = () => readout.replaceChildren(h('span', { class: 'faint', text: runs.length ? `Each point: the ${durationText(view.compareMinutes)} before it. Dashed: rows still arriving.` : 'Not enough rows in the last 6 hours yet.' }));
+  const idle = () => readout.replaceChildren(h('span', { class: 'faint', text: runs.length ? `Each point: the ${durationText(view.compareMinutes)} before it. Dashed: rows still arriving. Grey dots: fewer than 5 players, too few to trust.` : 'Not enough rows in the last 6 hours yet.' }));
   idle();
   const marks = pts.filter((p) => ok(p.index)).map((p) => ({ cx: x(p.t), cy: y(p.index), p }));
   hover(f, marks, ({ p }) => readout.replaceChildren(
     h('span', null, `${clock(p.t - view.compareMinutes * 60000)}–${clock(p.t)}  `),
     h('span', { class: ['num', sign(p.index - 1)], text: fmt2(p.index) }),
-    h('span', { class: 'faint', text: `${p.ci ? ` (${fmt2(p.ci[0])}–${fmt2(p.ci[1])})` : ''}, ${fmtInt(p.n)} ${NAMES[kind][1]}${p.provisional ? ', still arriving' : ''}` })), idle);
+    h('span', { class: 'faint', text: `${p.thin ? ' (too few players to trust)' : p.ci ? ` (${fmt2(p.ci[0])}–${fmt2(p.ci[1])})` : ''}, ${fmtInt(p.n)} ${NAMES[kind][1]}${ok(p.players) ? ` from ${fmtInt(p.players)} ${p.players === 1 ? 'player' : 'players'}` : ''}${p.provisional ? ', still arriving' : ''}` })), idle);
   return h('div', { class: 'chart' }, svg, readout);
 }
 
@@ -707,8 +718,10 @@ function glanceCard(kind, width) {
     : `Unusually ${high ? 'high' : 'low'}`;
   const cls = c.strength === 'strong' ? (high ? 'good' : 'bad') : '';
   const detail = c.strength === 'few'
-    ? `Needs at least 30 ${what} in the ${durationText(m)} up to ${clock(c.to)}; there are ${fmtInt(c.n)}.`
-    : `${kind === 'upgrade' ? 'Wins' : 'Hits'} at ${fmt2(c.index)} times the usual rate in the ${durationText(m)} up to ${clock(c.to)} (${fmtInt(c.n)} ${what}${c.ci ? `, 95% range ${fmt2(c.ci[0])}–${fmt2(c.ci[1])}` : ''}, z ${fmt(c.z, 1)}). ${
+    ? (c.thin
+      ? `Needs at least ${MIN_WINDOW_PLAYERS} players in the ${durationText(m)} up to ${clock(c.to)}; there ${c.players === 1 ? 'is' : 'are'} ${fmtInt(c.players)} (${fmtInt(c.n)} ${what}). With so few, one player's habits are the whole window.`
+      : `Needs at least 30 ${what} in the ${durationText(m)} up to ${clock(c.to)}; there are ${fmtInt(c.n)}.`)
+    : `${kind === 'upgrade' ? 'Wins' : 'Hits'} at ${fmt2(c.index)} times the usual rate in the ${durationText(m)} up to ${clock(c.to)} (${fmtInt(c.n)} ${what}${ok(c.players) ? ` from ${fmtInt(c.players)} players` : ''}${c.ci ? `, 95% range ${fmt2(c.ci[0])}–${fmt2(c.ci[1])}` : ''}, z ${fmt(c.z, 1)}). ${
         c.strength === 'noise' ? 'Random swings this size happen all the time.' : c.strength === 'mild' ? 'Checked every 30 minutes, about 2 a day look like this by chance alone.' : 'Chance alone gives this about once a week.'}`;
   const before = c.before.verdict === 'few' ? '' : ` The ${m === 60 ? '3 hours' : `${3 * m} minutes`} before: ${fmt2(c.base.index)}.`;
   const p = view.persistence[kind][m];
@@ -728,7 +741,7 @@ function glanceCard(kind, width) {
   return h('section', { class: cls },
     h('div', { class: 'glance-top' },
       h('div', null, h('div', { class: 'kind', text: `${NAMES[kind][0]}, last ${durationText(m)}` }), h('div', { class: 'headline', text: word })),
-      h('div', { class: ['big', 'num', !ok(c.index) ? 'faint' : cls === 'good' ? 'pos' : cls === 'bad' ? 'neg' : ''] }, fmt2(c.index), h('small', { text: kind === 'upgrade' ? '× normal' : '× usual hits' }))),
+      h('div', { class: ['big', 'num', !ok(c.index) || c.strength === 'few' ? 'faint' : cls === 'good' ? 'pos' : cls === 'bad' ? 'neg' : ''] }, fmt2(c.index), h('small', { text: kind === 'upgrade' ? '× normal' : '× usual hits' }))),
     glanceLine({ kind, width }),
     h('div', { class: 'muted', text: detail + before }),
     completenessLine(kind, c.n, m),
