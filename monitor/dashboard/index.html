@@ -161,7 +161,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
 import { CASE_RANGES, caseSlugFrom, caseSpec, caseReport, watchReport, playerIdFrom } from './case.js';
-import { RANGES, KINDS, windowsFor, pickWindow, rangeSpec, compareSpec, buildReport, monitorHealth, fmtGB, CHANCE_GROUPS, BANDS, PHASES, situation, PREDICT_WINDOWS, SHARED_WINDOWS, SHARED_DAYS, sharedShift, depositCheck, DEPOSIT_MIN_SEEN, FEED_TIERS, FEED_MIN_SEEN, WINDOWS, feedReport, arrivalShare, ARRIVAL_MIN_WINDOWS } from './view.js';
+import { RANGES, KINDS, windowsFor, pickWindow, rangeSpec, compareSpec, buildReport, monitorHealth, fmtGB, onlineSeries, STALL_STEPS, CHANCE_GROUPS, BANDS, PHASES, situation, PREDICT_WINDOWS, SHARED_WINDOWS, SHARED_DAYS, sharedShift, depositCheck, DEPOSIT_MIN_SEEN, FEED_TIERS, FEED_MIN_SEEN, WINDOWS, feedReport, arrivalShare, ARRIVAL_MIN_WINDOWS } from './view.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const root = document.getElementById('root');
@@ -587,6 +587,60 @@ function activityChart({ v, width }) {
     h('span', { class: 'num', text: `${fmtInt(b.upgradesPerMin)} upgrades / min, ${fmtInt(b.casesPerMin)} case opens / min, ${fmtInt(b.online)} online` })), idle);
   const legend = h('div', { class: 'legend' }, series.map(([, label, color]) => h('span', null, h('i', { style: `background:${color}` }), label)));
   return h('div', { class: 'chart' }, legend, readout, f.svg);
+}
+
+/** Users online on the site: average per bucket, the lowest-to-highest sample as a band, and shading where the site stalled. */
+function onlineChart({ v, width }) {
+  const { spec, now } = v;
+  const o = spec.online;
+  const buckets = v.online ?? [];
+  const have = buckets.filter((b) => ok(b.online));
+  const vals = have.flatMap((b) => [b.min ?? b.online, b.max ?? b.online]);
+  const { lo, hi, ticks } = niceTicks(vals.length ? Math.min(...vals) * 0.95 : 0, vals.length ? Math.max(...vals) * 1.03 : 10, 4);
+  const f = frame({ width, t0: o.from, t1: now, lo: Math.max(0, lo), hi, ticks: ticks.filter((q) => q >= 0), tickFmt: (q) => (q >= 1000 ? `${fmt(q / 1000, q % 1000 ? 1 : 0)}k` : fmt(q)), span: spec.to - spec.from, label: `Users online on the site over the last ${spec.label}.`, H: 190 });
+  const stalled = (b) => b.stalled >= STALL_STEPS;
+  // Where the site stood still first: a light block behind the lines.
+  for (const b of buckets) {
+    if (!stalled(b)) continue;
+    const x0 = f.x(b.bucket), x1 = f.x(b.bucket + o.bucket);
+    f.svg.append(s('rect', { x: x0, y: f.padT, width: Math.max(2, x1 - x0), height: f.ih, fill: COLORS.neg, 'fill-opacity': 0.14 }));
+  }
+  // The band from the lowest to the highest sample: a short jump shows even when the average hides it.
+  let top = '', bottom = '';
+  const flushBand = () => {
+    if (top) f.svg.append(s('path', { d: `${top} ${bottom}Z`, fill: COLORS.line, 'fill-opacity': 0.16, stroke: 'none' }));
+    top = ''; bottom = '';
+  };
+  for (const b of buckets) {
+    if (!ok(b.online) || !ok(b.min) || !ok(b.max)) { flushBand(); continue; }
+    const cx = f.x(b.bucket + o.bucket / 2).toFixed(1);
+    top += `${top ? 'L' : 'M'}${cx},${f.y(b.max).toFixed(1)}`;
+    bottom = `L${cx},${f.y(b.min).toFixed(1)}${bottom}`;
+  }
+  flushBand();
+  const marks = [];
+  let d = '';
+  for (const b of buckets) {
+    if (!ok(b.online)) { d += ' '; continue; }
+    const cx = f.x(b.bucket + o.bucket / 2), cy = f.y(b.online);
+    d += `${d && !d.endsWith(' ') ? 'L' : 'M'}${cx.toFixed(1)},${cy.toFixed(1)}`;
+    marks.push({ cx, cy, b });
+  }
+  f.svg.append(s('path', { d: d.trim(), fill: 'none', stroke: COLORS.line, 'stroke-width': 1.75, 'stroke-linejoin': 'round' }));
+  const readout = h('div', { class: 'readout' });
+  const idle = () => readout.replaceChildren(h('span', { class: 'faint', text: marks.length ? 'From the site’s public counter, read about once a minute. Hover or tap for details.' : 'No counter samples in this range yet.' }));
+  idle();
+  const stepText = o.bucket >= HOUR ? `${o.bucket / HOUR}-hour` : `${o.bucket / 60000}-minute`;
+  hover(f, marks, ({ b }) => readout.replaceChildren(`${spanLabel(b.bucket, b.bucket + o.bucket)}: `,
+    h('span', { class: 'num', text: `${fmtInt(b.online)} online on average` }),
+    h('span', { class: 'faint num', text: b.min !== b.max ? ` (${fmtInt(b.min)} to ${fmtInt(b.max)})` : '' }),
+    stalled(b) ? h('span', { class: 'neg', text: ` · upgrades stood still for about ${b.stalled} min` }) : null), idle);
+  const legend = h('div', { class: 'legend' },
+    h('span', null, h('i', { style: `background:${COLORS.line}` }), `Average per ${stepText} step`),
+    h('span', null, h('i', { style: `background:${COLORS.line};opacity:0.35;height:8px` }), 'Lowest to highest'),
+    h('span', null, h('i', { style: `background:${COLORS.neg};opacity:0.4;height:8px` }), 'Site stalled (upgrade counter not moving)'));
+  return h('div', null, legend, readout, h('div', { class: 'chart' }, f.svg),
+    h('p', { class: 'hint', text: 'While the site is down its counter does not update, so the online number stands still too; the first reading after it comes back can jump. The red blocks mark those stretches: a jump next to one is the outage, not players arriving.' }));
 }
 
 const durationText = (m) => (m === 60 ? 'hour' : `${m} minutes`);
@@ -1054,6 +1108,7 @@ function timeTab(v, width) {
   }
 
   out.push(h('section', null, h('div', { class: 'sec-head' }, h('h2', { text: 'Site activity' })), activityChart({ v, width })));
+  out.push(h('section', null, h('div', { class: 'sec-head' }, h('h2', { text: 'Users online' })), onlineChart({ v, width })));
 
   out.push(h('section', null,
     h('div', { class: 'sec-head' }, h('h2', { text: 'By weekday and hour' }),
@@ -1793,7 +1848,7 @@ async function load(o = {}) {
     // The heat map always covers at least 7 days; for shorter ranges it comes from its own report.
     const needHeat = spec.to - spec.from < 7 * 24 * HOUR;
     const weekTo = Math.floor(now / HOUR) * HOUR + HOUR;
-    const inp = { report: null, cmp: null, cmpDone: false, week: null, predict: null, volume: [], feed: [] };
+    const inp = { report: null, cmp: null, cmpDone: false, week: null, predict: null, volume: [], online: [], feed: [] };
 
     let queued = false;
     const draw = () => {
@@ -1806,6 +1861,7 @@ async function load(o = {}) {
           report: inp.report, cmp: inp.cmp, week: inp.week, predict: inp.predict ? { minutes: predictMin, rows: inp.predict } : null,
           heatReport: needHeat ? inp.week : null, compareMinutes: compareMin, volume: inp.volume, feed: inp.feed, spec, now,
         });
+        view.online = onlineSeries(inp.online, spec.online);
         renderDashboard();
         if (!drawn) { drawn = true; loadShared(); loadArrival(); }
       });
@@ -1844,6 +1900,9 @@ async function load(o = {}) {
       part('volume', null, `volume ${spec.coarse.to - spec.coarse.from} ${spec.coarse.bucket}`, spec.coarse.to, 50_000,
         () => rpc('monitor_volume_agg', { from_ms: spec.coarse.from, to_ms: spec.coarse.to, bucket_ms: spec.coarse.bucket }, { prio: 1, stale: left }),
         (d) => { inp.volume = d; draw(); }),
+      part('online', null, `online ${spec.online.to - spec.online.from} ${spec.online.bucket}`, spec.online.to, 50_000,
+        () => rpc('monitor_online_agg', { from_ms: spec.online.from, to_ms: spec.online.to, bucket_ms: spec.online.bucket }, { prio: 1, stale: left }),
+        (d) => { inp.online = d; draw(); }),
       part('week', null, `week ${tz}`, weekTo, 10 * 60_000,
         () => cached('monitor_report', { from_ms: weekTo - 7 * 24 * HOUR, to_ms: weekTo, bucket_ms: 30 * 60 * 1000, tz_offset_min: tz }, HOUR, HOUR, { prio: 1, stale: left }),
         (d) => { inp.week = d; draw(); }),

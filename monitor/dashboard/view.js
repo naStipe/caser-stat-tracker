@@ -19,16 +19,16 @@ const MIN = 60 * 1000;
 const DAY = 24 * HOUR;
 export const KINDS = ['upgrade', 'case'];
 
-/** Time ranges the page offers, with the bucket size the activity chart and table use. */
+/** Time ranges the page offers, with the bucket size the activity chart and table use, and the online chart's (finer, so short jumps show). */
 export const RANGES = {
-  '30m': { label: '30 minutes', span: 30 * MIN, bucket: 5 * MIN },
-  '1h': { label: 'hour', span: HOUR, bucket: 5 * MIN },
-  '3h': { label: '3 hours', span: 3 * HOUR, bucket: 15 * MIN },
-  '6h': { label: '6 hours', span: 6 * HOUR, bucket: 30 * MIN },
-  '24h': { label: '24 hours', span: DAY, bucket: HOUR },
-  '3d': { label: '3 days', span: 3 * DAY, bucket: 3 * HOUR },
-  '7d': { label: '7 days', span: 7 * DAY, bucket: 6 * HOUR },
-  '30d': { label: '30 days', span: 30 * DAY, bucket: DAY },
+  '30m': { label: '30 minutes', span: 30 * MIN, bucket: 5 * MIN, online: MIN },
+  '1h': { label: 'hour', span: HOUR, bucket: 5 * MIN, online: MIN },
+  '3h': { label: '3 hours', span: 3 * HOUR, bucket: 15 * MIN, online: MIN },
+  '6h': { label: '6 hours', span: 6 * HOUR, bucket: 30 * MIN, online: 2 * MIN },
+  '24h': { label: '24 hours', span: DAY, bucket: HOUR, online: 5 * MIN },
+  '3d': { label: '3 days', span: 3 * DAY, bucket: 3 * HOUR, online: 15 * MIN },
+  '7d': { label: '7 days', span: 7 * DAY, bucket: 6 * HOUR, online: 30 * MIN },
+  '30d': { label: '30 days', span: 30 * DAY, bucket: DAY, online: 2 * HOUR },
 };
 
 /** Window sizes for the two main charts, in minutes. */
@@ -74,8 +74,26 @@ export function rangeSpec(key, now, windowMin = 15) {
   // The activity chart and table use the range's coarser bucket.
   const cto = Math.floor(now / r.bucket) * r.bucket + r.bucket;
   const cfrom = cto - Math.ceil(r.span / r.bucket) * r.bucket;
-  return { key: k, label: r.label, from, to, window: win, coarse: { from: cfrom, to: cto, bucket: r.bucket } };
+  const oto = Math.floor(now / r.online) * r.online + r.online;
+  const ofrom = oto - Math.ceil(r.span / r.online) * r.online;
+  return { key: k, label: r.label, from, to, window: win, coarse: { from: cfrom, to: cto, bucket: r.bucket }, online: { from: ofrom, to: oto, bucket: r.online } };
 }
+
+/**
+ * monitor_online_agg answer -> one entry per bucket of the range (empty buckets have online null): average,
+ * lowest and highest users online, and `stalled`, how many sample steps the site's upgrade counter stood still.
+ */
+export function onlineSeries(rows, { from, to, bucket }) {
+  const by = new Map((rows ?? []).map((r) => [Number(r.bucket), r]));
+  const out = [];
+  for (let t = from; t < to; t += bucket) {
+    const r = by.get(t);
+    out.push({ bucket: t, samples: n0(r?.samples), online: numOrNull(r?.online), min: numOrNull(r?.online_min), max: numOrNull(r?.online_max), stalled: n0(r?.stalled) });
+  }
+  return out;
+}
+/** A bucket counts as the site being down or stalled when its upgrade counter stood still for 2 or more steps (about 2 minutes). */
+export const STALL_STEPS = 2;
 
 /**
  * The comparison and glance report: 5-minute buckets over the last 7 hours (the glance's 6 hours plus the

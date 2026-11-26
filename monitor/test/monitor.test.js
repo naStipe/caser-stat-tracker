@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CasePrices, upgradeRows, caseRows, feedDrops, feedTier, feedItems, feedSample, volumeSample, hashUser } from '../src/parse.js';
 import { aggregate, ratioOf, compareRatios, combine, volumeRates, pulseSummary, pulseWindows, indexOf, compareIndex, HOUR } from '../dashboard/stats.js';
-import { rangeSpec, buildReport, monitorHealth, compareSpec, windowsFor, pickWindow, settledAt, againstNormal, persistence, situation, dailyPattern, sumsToSeries, sharedShift, depositCheck, STEP, DEFAULT_LAG, tailCounts, arrivalShare } from '../dashboard/view.js';
+import { rangeSpec, onlineSeries, buildReport, monitorHealth, compareSpec, windowsFor, pickWindow, settledAt, againstNormal, persistence, situation, dailyPattern, sumsToSeries, sharedShift, depositCheck, STEP, DEFAULT_LAG, tailCounts, arrivalShare } from '../dashboard/view.js';
 import { createCollector, HttpError, fieldNames } from '../src/collector.js';
 import { createSite, jwtExpiry } from '../src/site.js';
 import { createCloud } from '../src/cloud.js';
@@ -1399,4 +1399,16 @@ test('collector: over the known cap, players never seen playing are forgotten be
   });
   await c.start();
   assert.deepEqual(c.exportState().known.map((x) => x.id).sort(), ['new-player', 'old-player']);
+});
+
+test('online chart: fine buckets aligned to the range, gaps filled, stalled steps kept', () => {
+  const now = Date.UTC(2026, 10, 26, 15, 7);
+  const spec = rangeSpec('3d', now, 30);
+  assert.equal(spec.online.bucket, 15 * 60000);
+  assert.equal(spec.online.from % spec.online.bucket, 0);
+  assert.ok(spec.online.to > now && spec.online.to - now <= spec.online.bucket);
+  const rows = onlineSeries([{ bucket: String(spec.online.from + spec.online.bucket), samples: 13, online: 7759.2, online_min: 7533, online_max: 8200, stalled: 13 }], spec.online);
+  assert.equal(rows.length, (spec.online.to - spec.online.from) / spec.online.bucket);
+  assert.equal(rows[0].online, null);
+  assert.deepEqual(rows[1], { bucket: spec.online.from + spec.online.bucket, samples: 13, online: 7759.2, min: 7533, max: 8200, stalled: 13 });
 });
