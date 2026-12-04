@@ -15,7 +15,7 @@ import { createRemoteStats } from './store/remote-stats.js';
 import { resolveSelection, accountName, mergeNames, streamFlag, flagComplete, progressKey, isStreamFlag } from './store/accounts.js';
 import { OWNER_LOCK, checkPassword, isGuest } from './store/lock.js';
 import { OWNER_KEY_BOX } from './store/owner.js';
-import { joinOwnerHistory } from './store/owner-key.js';
+import { joinOwnerHistory, drainOldKey } from './store/owner-key.js';
 import * as stats from './stats/client.js';
 import { checkForUpdate, compareVersions } from './update.js';
 import { mountDashboard, mountUpgradeOverlay, mountCasePanel, mountExchangePanel } from './ui/index.js';
@@ -199,19 +199,27 @@ async function unlockWith(password, remember) {
   }
   lockChanged();
   // The password also opens the owner's sync key: this browser joins the owner's history.
+  const oldKey = cloudKey();
   try {
-    return await joinOwnerHistory({
+    const res = await joinOwnerHistory({
       box: OWNER_KEY_BOX,
       password,
-      currentKey: cloudKey(),
+      currentKey: oldKey,
       flushOld: () => flushOutbox().then(() => {}),
       mergeFrom: (to, from) => createCloud({ request: gmRequest, getKey: () => to }).mergeFrom(from),
       adopt: (key) => {
         switchKey(key);
         browserPrefs.set('owner:joinedAt', Date.now());
-        cloudSync().catch((err) => console.warn('[caser-tracker] server sync failed', err));
+        // Requests already under way still send to the old key: later syncs move what they leave there.
+        if (oldKey) browserPrefs.set('owner:oldKey', { key: oldKey, since: Date.now() });
+      },
+      settle: async () => {
+        while (outboxRun) await outboxRun.catch(() => {});
+        if (cloudRun) await cloudRun.catch(() => {});
       },
     });
+    if (res.joined) cloudSync().catch((err) => console.warn('[caser-tracker] server sync failed', err));
+    return res;
   } catch (err) {
     throw new Error(`Unlocked, but this browser could not join your history: ${err.message || err}. It tries again at the next unlock.`);
   }
@@ -488,6 +496,7 @@ function cloudSync() {
         await clearLocal();
       }
       await flushOutbox();
+      await drainPendingOldKey(key);
 
       for (const s of account.complete) if (isStreamFlag(s, HISTORY_STREAMS)) markBrowserComplete(s);
       for (const s of browserComplete()) {
@@ -514,6 +523,21 @@ function cloudSync() {
     }
   })();
   return cloudRun;
+}
+
+/** After joining the owner's history: move what still reached this browser's old key (see drainOldKey). */
+async function drainPendingOldKey(key) {
+  const pending = browserPrefs.get('owner:oldKey');
+  if (!pending) return;
+  if (pending.key === key) {
+    browserPrefs.set('owner:oldKey', null);
+    return;
+  }
+  try {
+    await drainOldKey({ pending, now: Date.now(), mergeFrom: (from) => cloud.mergeFrom(from), forget: () => browserPrefs.set('owner:oldKey', null) });
+  } catch (err) {
+    console.warn('[caser-tracker] could not move the last events of the old key', err);
+  }
 }
 
 /** Use another browser's key: from now on this browser shows (and adds to) that history. */

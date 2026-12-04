@@ -55,10 +55,11 @@ export async function openKey(box, password) {
  * @param {{box: any, password: string, currentKey: string|null,
  *   flushOld: () => Promise<void>,
  *   mergeFrom: (ownerKey: string, fromKey: string) => Promise<number>,
- *   adopt: (ownerKey: string) => Promise<void>|void}} o
+ *   adopt: (ownerKey: string) => Promise<void>|void,
+ *   settle: () => Promise<void>}} o  settle: waits for requests still under way with the old key
  * @returns {Promise<{joined: boolean, moved: number}>}
  */
-export async function joinOwnerHistory({ box, password, currentKey, flushOld, mergeFrom, adopt }) {
+export async function joinOwnerHistory({ box, password, currentKey, flushOld, mergeFrom, adopt, settle }) {
   const ownerKey = await openKey(box, password);
   if (!ownerKey || ownerKey === currentKey) return { joined: false, moved: 0 };
   let moved = 0;
@@ -68,8 +69,9 @@ export async function joinOwnerHistory({ box, password, currentKey, flushOld, me
     moved += await mergeFrom(ownerKey, currentKey);
   }
   await adopt(ownerKey);
+  await settle();
   if (currentKey) {
-    // A live event can reach the old key while the move runs.
+    // A live event can reach the old key while the move runs. What this misses, drainOldKey moves later.
     try {
       moved += await mergeFrom(ownerKey, currentKey);
     } catch (err) {
@@ -77,4 +79,22 @@ export async function joinOwnerHistory({ box, password, currentKey, flushOld, me
     }
   }
   return { joined: true, moved };
+}
+
+/** How long after a switch a request under the old key may still arrive (another tab, a slow import). */
+export const DRAIN_GRACE_MS = 5 * 60 * 1000;
+
+/**
+ * Move what reached the old key after the switch. Called on every sync while an old key is pending;
+ * forgets it once a move finds nothing and the switch is DRAIN_GRACE_MS old. Errors propagate and keep
+ * the old key pending for the next sync.
+ * @param {{pending: {key: string, since: number}|null, now: number,
+ *   mergeFrom: (fromKey: string) => Promise<number>, forget: () => void}} o
+ * @returns {Promise<number>} rows moved
+ */
+export async function drainOldKey({ pending, now, mergeFrom, forget }) {
+  if (!pending || !isSyncKey(pending.key)) return 0;
+  const moved = await mergeFrom(pending.key);
+  if (moved === 0 && now - (Number(pending.since) || 0) >= DRAIN_GRACE_MS) forget();
+  return moved;
 }

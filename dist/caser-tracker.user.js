@@ -1404,7 +1404,7 @@
         };
       },
       /**
-       * Move every event of another key into this one (see sync_merge_batch), 5000 per request.
+       * Move every event of another key into this one (see sync_merge_batch), 1000 per request.
        * Returns how many rows were moved. Repeating it after a failure moves what is left.
        */
       async mergeFrom(fromKey) {
@@ -1688,7 +1688,7 @@
       return null;
     }
   }
-  async function joinOwnerHistory({ box, password, currentKey, flushOld, mergeFrom, adopt }) {
+  async function joinOwnerHistory({ box, password, currentKey, flushOld, mergeFrom, adopt, settle }) {
     const ownerKey = await openKey(box, password);
     if (!ownerKey || ownerKey === currentKey) return { joined: false, moved: 0 };
     let moved = 0;
@@ -1697,6 +1697,7 @@
       moved += await mergeFrom(ownerKey, currentKey);
     }
     await adopt(ownerKey);
+    await settle();
     if (currentKey) {
       try {
         moved += await mergeFrom(ownerKey, currentKey);
@@ -1705,6 +1706,13 @@
       }
     }
     return { joined: true, moved };
+  }
+  var DRAIN_GRACE_MS = 5 * 60 * 1e3;
+  async function drainOldKey({ pending, now, mergeFrom, forget }) {
+    if (!pending || !isSyncKey(pending.key)) return 0;
+    const moved = await mergeFrom(pending.key);
+    if (moved === 0 && now - (Number(pending.since) || 0) >= DRAIN_GRACE_MS) forget();
+    return moved;
   }
 
   // src/stats/client.js
@@ -6616,20 +6624,29 @@ Click for the sales chart.` : r.name;
       browserPrefs.set("lock:trusted", [...trustedAccounts(), ctx.userId]);
     }
     lockChanged();
+    const oldKey = cloudKey();
     try {
-      return await joinOwnerHistory({
+      const res = await joinOwnerHistory({
         box: OWNER_KEY_BOX,
         password,
-        currentKey: cloudKey(),
+        currentKey: oldKey,
         flushOld: () => flushOutbox().then(() => {
         }),
         mergeFrom: (to, from) => createCloud({ request: gmRequest, getKey: () => to }).mergeFrom(from),
         adopt: (key) => {
           switchKey(key);
           browserPrefs.set("owner:joinedAt", Date.now());
-          cloudSync().catch((err) => console.warn("[caser-tracker] server sync failed", err));
+          if (oldKey) browserPrefs.set("owner:oldKey", { key: oldKey, since: Date.now() });
+        },
+        settle: async () => {
+          while (outboxRun) await outboxRun.catch(() => {
+          });
+          if (cloudRun) await cloudRun.catch(() => {
+          });
         }
       });
+      if (res.joined) cloudSync().catch((err) => console.warn("[caser-tracker] server sync failed", err));
+      return res;
     } catch (err) {
       throw new Error(`Unlocked, but this browser could not join your history: ${err.message || err}. It tries again at the next unlock.`);
     }
@@ -6836,6 +6853,7 @@ Click for the sales chart.` : r.name;
           await clearLocal();
         }
         await flushOutbox();
+        await drainPendingOldKey(key);
         for (const s2 of account.complete) if (isStreamFlag(s2, HISTORY_STREAMS)) markBrowserComplete(s2);
         for (const s2 of browserComplete()) {
           if (account.complete.includes(s2)) continue;
@@ -6860,6 +6878,19 @@ Click for the sales chart.` : r.name;
       }
     })();
     return cloudRun;
+  }
+  async function drainPendingOldKey(key) {
+    const pending = browserPrefs.get("owner:oldKey");
+    if (!pending) return;
+    if (pending.key === key) {
+      browserPrefs.set("owner:oldKey", null);
+      return;
+    }
+    try {
+      await drainOldKey({ pending, now: Date.now(), mergeFrom: (from) => cloud.mergeFrom(from), forget: () => browserPrefs.set("owner:oldKey", null) });
+    } catch (err) {
+      console.warn("[caser-tracker] could not move the last events of the old key", err);
+    }
   }
   async function setCloudKey(key) {
     if (!isSyncKey(key)) throw new Error("That is not a sync key. A key is 32 or more letters, digits, - or _.");
