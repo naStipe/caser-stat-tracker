@@ -138,3 +138,23 @@ test('clear deletes in batches until the server says done, and keeps the first c
   assert.deepEqual(calls, [null, '2026-11-16T12:00:00Z', '2026-11-16T12:00:00Z']);
   assert.deepEqual(progress, [5000, 10000, 12000]);
 });
+
+test('merge calls the server until it is done', async () => {
+  const answers = [{ moved: 5000, done: false }, { moved: 5000, done: false }, { moved: 12, done: true }];
+  const calls = [];
+  const request = async ({ url, headers, body }) => {
+    calls.push({ url, headers, body: JSON.parse(body) });
+    return { status: 200, json: answers.shift() };
+  };
+  const to = 't'.repeat(32);
+  const from = 'f'.repeat(32);
+  const cloud = createCloud({ request, getKey: () => to, url: 'https://x.test', apiKey: 'pk' });
+  assert.equal(await cloud.mergeFrom(from), 10012);
+  assert.equal(calls.length, 3);
+  for (const c of calls) {
+    assert.equal(c.url, 'https://x.test/rest/v1/rpc/sync_merge_batch');
+    assert.deepEqual(c.body, { from_key: from });
+    assert.equal(c.headers['x-sync-key'], to);
+  }
+  await assert.rejects(cloud.mergeFrom('short'), /sync key/);
+});

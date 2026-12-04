@@ -187,6 +187,21 @@ export function createCloud({ request, getKey, url = CLOUD_URL, apiKey = CLOUD_K
       };
     },
 
+    /**
+     * Move every event of another key into this one (see sync_merge_batch), 5000 per request.
+     * Returns how many rows were moved. Repeating it after a failure moves what is left.
+     */
+    async mergeFrom(fromKey) {
+      if (!isSyncKey(fromKey)) throw new Error('That is not a sync key.');
+      let moved = 0;
+      for (let i = 0; i < 1000; i++) {
+        const r = await call('POST', '/rest/v1/rpc/sync_merge_batch', { from_key: fromKey });
+        moved += Number(r?.moved) || 0;
+        if (r?.done) break;
+      }
+      return moved;
+    },
+
     /** Store the nickname of a site account. */
     async setName(userId, name) {
       return call('POST', '/rest/v1/rpc/sync_set_name', { user_id: String(userId), name });
