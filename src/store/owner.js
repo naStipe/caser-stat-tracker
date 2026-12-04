@@ -6,9 +6,15 @@
 
 export const OWNER_LOCK = Object.freeze({
   v: 1,
-  salt: 'pN1lTa3Gp2pKpFwxD3aHbg==',
-  hash: 'OPT/QrrDLKAvx4SJY6e9Kn7633HFamB3FU+tj96T6Wg=',
-  iter: 200000,
+  salt: "skC+w+6qkogTJ25ZKCayCg==",
+  hash: "cTvDbEOkKudwQYIAtMQAPiR/ZVpQbyDzA1li1RVRYuk=",
+  iter: 1000000
 });
 
-export const OWNER_KEY_BOX = null;
+export const OWNER_KEY_BOX = Object.freeze({
+  v: 1,
+  salt: "rSaVOqHRYmrHZ41UBCxJeg==",
+  iv: "PhvZCAAMjXJjZnlw",
+  data: "SefKptj3aceaswoWtfXzYK4tM5pt0xxD2KDXOh2hkEsMtQrmaPN5/BNwh+LcYdfN",
+  iter: 1000000
+});
