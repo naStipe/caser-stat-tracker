@@ -1220,7 +1220,20 @@ test('alerts: the same problem is sent at most once per quiet time, unless force
   const offline = async () => {
     throw new Error('offline');
   };
-  assert.equal(await createNotifier({ fetch: offline, url: 'https://ntfy.sh/x', log: () => {} }).send('x', 'T', 'M'), false);
+  assert.equal(await createNotifier({ fetch: offline, url: 'https://ntfy.sh/x', log: () => {}, retryMs: 0 }).send('x', 'T', 'M'), false);
+  // A network error or a server error gets one more try.
+  let calls = 0;
+  const flaky = async () => {
+    calls++;
+    if (calls === 1) throw new TypeError('fetch failed');
+    return new Response(null, { status: 200 });
+  };
+  assert.equal(await createNotifier({ fetch: flaky, url: 'https://ntfy.sh/x', log: () => {}, retryMs: 0 }).send('x', 'T', 'M'), true);
+  assert.equal(calls, 2);
+  let refused = 0;
+  const bad = async () => ((refused++), new Response(null, { status: 400 }));
+  assert.equal(await createNotifier({ fetch: bad, url: 'https://ntfy.sh/x', log: () => {}, retryMs: 0 }).send('x', 'T', 'M'), false);
+  assert.equal(refused, 1, 'a refused request is not tried again');
   assert.equal(await createNotifier({ fetch: offline, url: null }).send('x', 'T', 'M'), false);
 });
 

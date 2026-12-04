@@ -30,8 +30,9 @@ export function alertRequest(url, title, message) {
  * @param {(...a: any[]) => void} [o.log]
  * @param {() => number} [o.now]
  * @param {number} [o.quietMs]  the same code is sent at most once per this long
+ * @param {number} [o.retryMs]  wait before the one retry of a send that failed on the network or the server
  */
-export function createNotifier({ fetch, url, log = console.log, now = Date.now, quietMs = 30 * 60 * 1000 }) {
+export function createNotifier({ fetch, url, log = console.log, now = Date.now, quietMs = 30 * 60 * 1000, retryMs = 5000 }) {
   const lastSent = new Map();
   return {
     enabled: () => !!url,
@@ -41,14 +42,23 @@ export function createNotifier({ fetch, url, log = console.log, now = Date.now, 
       const t = now();
       if (!force && t - (lastSent.get(code) ?? -Infinity) < quietMs) return false;
       lastSent.set(code, t);
-      try {
-        const req = alertRequest(url, title, message);
-        const res = await fetch(req.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(req.body), signal: AbortSignal.timeout(10_000) });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return true;
-      } catch (e) {
-        log(`Sending an alert failed: ${e?.message ?? e}`);
-        return false;
+      const req = alertRequest(url, title, message);
+      // A network error or a server error (5xx, 429) gets one more try after retryMs: on 2026-12-04 the first send
+      // after a restart failed with "fetch failed" and the next one went through. A refused request (4xx) does not.
+      for (let attempt = 1; ; attempt++) {
+        let retry = true;
+        try {
+          const res = await fetch(req.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(req.body), signal: AbortSignal.timeout(10_000) });
+          if (res.ok) return true;
+          retry = res.status >= 500 || res.status === 429;
+          throw new Error(`HTTP ${res.status}`);
+        } catch (e) {
+          if (!retry || attempt >= 2) {
+            log(`Sending an alert failed: ${e?.message ?? e}`);
+            return false;
+          }
+          await new Promise((r) => setTimeout(r, retryMs));
+        }
       }
     },
   };
