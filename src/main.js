@@ -211,10 +211,18 @@ function selectedAccount() {
   return resolveSelection(accountSel, ctx.userId, legacyOwner());
 }
 
-/** The account picker's choices, from the server's "accounts" view (every account of the key). */
+/**
+ * The account picker's choices, from the server's "accounts" view (every account of the key).
+ * The answer is cached per selection and per known names, so a new pick or a new name asks again:
+ * until that answer arrives, the last list is kept (with the names known now), or the picker would
+ * vanish while it loads.
+ */
+let lastAccountList = [];
 function accountsState() {
-  const res = remote.get('accounts', knownAccounts(), ctx.userId);
-  const all = Array.isArray(res.value) ? res.value : [];
+  const known = knownAccounts();
+  const res = remote.get('accounts', known, ctx.userId);
+  if (Array.isArray(res.value)) lastAccountList = res.value;
+  const all = lastAccountList.map((a) => ({ ...a, name: accountName(a.id, known), current: a.id === ctx.userId }));
   const total = (list) => list.reduce((n, a) => n + (Number(a.events) || 0), 0);
   if (guest()) {
     const list = all.filter((a) => a.current);
@@ -324,6 +332,7 @@ async function clearLocal() {
   if (ctx.userId != null) ids.add(ctx.userId);
   await store.clearEvents();
   remote.reset();
+  lastAccountList = [];
   const keys = ['lastSync', 'lastSyncBy', ...HISTORY_STREAMS.map((s) => `sync:${s}`)];
   for (const id of ids) for (const s of HISTORY_STREAMS) keys.push(progressKey(s, id));
   for (const k of keys) await store.setMeta(k, null);
@@ -499,6 +508,7 @@ async function setCloudKey(key) {
   browserPrefs.set('acct:legacy', null);
   cloudStatus = { state: 'idle', lastPull: null, lastPush: null, error: null, progress: null };
   remote.reset();
+  lastAccountList = [];
   dashboard?.refresh();
   overlay?.refresh();
   return cloudSync();

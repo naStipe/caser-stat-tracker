@@ -427,6 +427,7 @@ const ownerOf = (e, i) => (i % 4 === 3 ? 'u2' : e.userId);
 // The stats server's code, run in this page. Every 4th event belongs to account u2.
 const { createRemoteStats } = await import('../src/store/remote-stats.js');
 const { localStatsRequest } = await import('../src/server/local.js');
+let lastAccounts = [];
 let ownedList = null;
 let ownedFrom = null;
 const owned = () => {
@@ -443,11 +444,11 @@ const remote = createRemoteStats({
 });
 const dash = mountDashboard({
   remote,
+  // Like the userscript: the server's "accounts" view, keeping the last list while a new pick loads.
   getAccounts: () => {
-    const n2 = EVENTS.filter((e, i) => ownerOf(e, i) === 'u2').length;
-    const list = [{ id: 'u1', name: 'preview-main', events: EVENTS.length - n2, current: true }];
-    if (n2) list.push({ id: 'u2', name: 'Account u2', events: n2, current: false });
-    return { list, selected: ACCOUNT === 'current' ? 'u1' : ACCOUNT, total: EVENTS.length };
+    const res = remote.get('accounts', { u1: { name: 'preview-main' } }, 'u1');
+    if (Array.isArray(res.value)) lastAccounts = res.value;
+    return { list: lastAccounts, selected: ACCOUNT === 'current' ? 'u1' : ACCOUNT, total: lastAccounts.reduce((n, a) => n + a.events, 0) };
   },
   selectAccount: (sel) => { ACCOUNT = sel; dash.refresh(); },
   stats: STATS,

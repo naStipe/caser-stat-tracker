@@ -4362,6 +4362,7 @@ option { background: var(--surface); color: var(--text); }
       const m = metaRes.value || null;
       state.loadError = metaRes.error || o.remote?.lastError() || null;
       subEl.textContent = !m ? metaRes.error ? "Stats server unreachable" : "Loading\u2026" : m.total ? `${fmtInt(m.total)} events \xB7 ${fmtDate(m.firstTs)} ${DASH} ${fmtDate(m.lastTs)}` : "No events recorded yet";
+      if (typeof o.getAccounts === "function") state.accounts = safe(() => o.getAccounts()).value || state.accounts;
       renderAccounts();
       const stHead = safe(() => o.getStatus ? o.getStatus() : {}).value || {};
       verEl.textContent = stHead.version ? `v${stHead.version}` : "";
@@ -6569,9 +6570,12 @@ Click for the sales chart.` : r.name;
     if (guest()) return ctx.userId ?? NO_ACCOUNT;
     return resolveSelection(accountSel, ctx.userId, legacyOwner());
   }
+  var lastAccountList = [];
   function accountsState() {
-    const res = remote.get("accounts", knownAccounts(), ctx.userId);
-    const all = Array.isArray(res.value) ? res.value : [];
+    const known = knownAccounts();
+    const res = remote.get("accounts", known, ctx.userId);
+    if (Array.isArray(res.value)) lastAccountList = res.value;
+    const all = lastAccountList.map((a) => ({ ...a, name: accountName(a.id, known), current: a.id === ctx.userId }));
     const total = (list) => list.reduce((n, a) => n + (Number(a.events) || 0), 0);
     if (guest()) {
       const list = all.filter((a) => a.current);
@@ -6655,6 +6659,7 @@ Click for the sales chart.` : r.name;
     if (ctx.userId != null) ids.add(ctx.userId);
     await store2.clearEvents();
     remote.reset();
+    lastAccountList = [];
     const keys = ["lastSync", "lastSyncBy", ...HISTORY_STREAMS.map((s2) => `sync:${s2}`)];
     for (const id of ids) for (const s2 of HISTORY_STREAMS) keys.push(progressKey(s2, id));
     for (const k of keys) await store2.setMeta(k, null);
@@ -6792,6 +6797,7 @@ Click for the sales chart.` : r.name;
     browserPrefs.set("acct:legacy", null);
     cloudStatus = { state: "idle", lastPull: null, lastPush: null, error: null, progress: null };
     remote.reset();
+    lastAccountList = [];
     dashboard?.refresh();
     overlay?.refresh();
     return cloudSync();

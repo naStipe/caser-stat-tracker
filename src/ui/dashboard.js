@@ -465,6 +465,8 @@ export function mountDashboard(opts = {}) {
       : m.total
         ? `${fmtInt(m.total)} events · ${fmtDate(m.firstTs)} ${DASH} ${fmtDate(m.lastTs)}`
         : 'No events recorded yet';
+    // Read again on every render: the server's answer for a new pick arrives after the refresh.
+    if (typeof o.getAccounts === 'function') state.accounts = safe(() => o.getAccounts()).value || state.accounts;
     renderAccounts();
     const stHead = safe(() => (o.getStatus ? o.getStatus() : {})).value || {};
     verEl.textContent = stHead.version ? `v${stHead.version}` : '';
