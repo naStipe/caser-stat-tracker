@@ -49,16 +49,18 @@ begin
   r := public.sync_merge_batch(src);
   if (r->>'moved')::int <> 0 or not (r->>'done')::boolean then raise exception 'second call: %', r; end if;
 
-  -- A big history moves in batches of 5000; the account row stays until the last one.
+  -- A big history moves in batches of 1000; the account row stays until the last one.
   insert into public.sync_events (account, id, rank, data)
-  select src, 'big-' || i, 0, jsonb_build_object('id', 'big-' || i) from generate_series(1, 6001) i;
+  select src, 'big-' || i, 0, jsonb_build_object('id', 'big-' || i) from generate_series(1, 2001) i;
   insert into public.sync_accounts (account, history_complete) values (src, array['cases:9']);
   r := public.sync_merge_batch(src);
-  if (r->>'moved')::int <> 5000 or (r->>'done')::boolean then raise exception 'first batch: %', r; end if;
+  if (r->>'moved')::int <> 1000 or (r->>'done')::boolean then raise exception 'first batch: %', r; end if;
   if not exists (select 1 from public.sync_accounts where account = src) then raise exception 'account row dropped too early'; end if;
   r := public.sync_merge_batch(src);
-  if (r->>'moved')::int <> 1001 or not (r->>'done')::boolean then raise exception 'second batch: %', r; end if;
-  if (select count(*) from public.sync_events where account = tgt and id like 'big-%') <> 6001 then raise exception 'big history not all moved'; end if;
+  if (r->>'moved')::int <> 1000 or (r->>'done')::boolean then raise exception 'second batch: %', r; end if;
+  r := public.sync_merge_batch(src);
+  if (r->>'moved')::int <> 1 or not (r->>'done')::boolean then raise exception 'last batch: %', r; end if;
+  if (select count(*) from public.sync_events where account = tgt and id like 'big-%') <> 2001 then raise exception 'big history not all moved'; end if;
   if not (select 'cases:9' = any(history_complete) from public.sync_accounts where account = tgt) then raise exception 'flags of the big history lost'; end if;
 
   -- Bad source keys are refused.

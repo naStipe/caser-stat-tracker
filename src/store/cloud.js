@@ -188,7 +188,7 @@ export function createCloud({ request, getKey, url = CLOUD_URL, apiKey = CLOUD_K
     },
 
     /**
-     * Move every event of another key into this one (see sync_merge_batch), 5000 per request.
+     * Move every event of another key into this one (see sync_merge_batch), 1000 per request.
      * Returns how many rows were moved. Repeating it after a failure moves what is left.
      */
     async mergeFrom(fromKey) {

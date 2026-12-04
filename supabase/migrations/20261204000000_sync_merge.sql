@@ -3,8 +3,9 @@
 -- as from_key and the owner's key in the "x-sync-key" header, until done. Knowing from_key is the proof
 -- of owning it, as for every other sync call.
 --
--- Each call moves at most 5000 rows, by the same rule as sync_push: the higher rank wins, and a deleted
--- event stays deleted (a delete under either key wins). The moved rows are removed from from_key, so a
+-- Each call moves at most 1000 rows, as many as sync_push takes, so it stays well inside the anon statement
+-- timeout. Rows move by the same rule as sync_push: the higher rank wins, and a deleted event stays deleted
+-- (a delete under either key wins). The moved rows are removed from from_key, so a
 -- call that fails part way can simply be repeated. The last call ("done") also joins the "history read
 -- to the end" flags and the account names (the target's names win), and drops from_key's account row
 -- and its cached statistics.
@@ -25,7 +26,7 @@ begin
   if from_key = k then raise exception 'source and target are the same key'; end if;
 
   -- Row addresses are collected once, as in sync_clear_batch.
-  picked := array(select ctid from public.sync_events where account = from_key limit 5000);
+  picked := array(select ctid from public.sync_events where account = from_key limit 1000);
   n := coalesce(array_length(picked, 1), 0);
 
   insert into public.sync_events as e (account, id, rank, deleted, data)
@@ -42,7 +43,7 @@ begin
 
   delete from public.sync_events where ctid = any(picked);
 
-  done := n < 5000;
+  done := n < 1000;
   if done then
     select * into src from public.sync_accounts where account = from_key;
     if found then
