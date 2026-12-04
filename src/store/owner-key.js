@@ -25,13 +25,13 @@ async function deriveKey(password, salt, iterations) {
  * Seal a sync key with a password.
  * @returns {Promise<{v: 1, salt: string, iv: string, data: string, iter: number}>}
  */
-export async function sealKey(password, key) {
+export async function sealKey(password, key, iterations = ITERATIONS) {
   if (!isSyncKey(key)) throw new Error('That is not a sync key.');
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const aes = await deriveKey(password, salt, ITERATIONS);
+  const aes = await deriveKey(password, salt, iterations);
   const data = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, new TextEncoder().encode(key)));
-  return { v: 1, salt: toB64(salt), iv: toB64(iv), data: toB64(data), iter: ITERATIONS };
+  return { v: 1, salt: toB64(salt), iv: toB64(iv), data: toB64(data), iter: iterations };
 }
 
 /** The sync key in the box, or null (no box, wrong password, damaged box). Never throws. */

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sealKey, openKey, joinOwnerHistory, drainOldKey } from '../src/store/owner-key.js';
 import { OWNER_LOCK, OWNER_KEY_BOX } from '../src/store/owner.js';
-import { isLock } from '../src/store/lock.js';
+import { isLock, makeLock, checkPassword } from '../src/store/lock.js';
 
 const KEY = 'A'.repeat(16) + 'b_-'.repeat(6); // a valid 34-character sync key
 
@@ -121,4 +121,13 @@ test('the old key is drained on later syncs, then forgotten', async () => {
   assert.deepEqual(forgot, [1_600_000], 'a failed move keeps the old key for the next sync');
   assert.equal(await run(5, 1, null), 0);
   assert.equal(await run(5, 1, { key: 'bad', since: 0 }), 0);
+});
+
+test('the owner lock and box can use more PBKDF2 rounds', async () => {
+  const box = await sealKey('right-pass', KEY, 1234);
+  assert.equal(box.iter, 1234);
+  assert.equal(await openKey(box, 'right-pass'), KEY);
+  const lock = await makeLock('right-pass', 1234);
+  assert.equal(lock.iter, 1234);
+  assert.equal(await checkPassword(lock, 'right-pass'), true);
 });

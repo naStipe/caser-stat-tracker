@@ -117,7 +117,7 @@ owner's history on the server and switches it to the owner's key for good; the u
 moved. If the move fails, the browser keeps its own key and tries again at the next unlock.
 
 To set it up, or after changing the password: run `node tools/seal-owner.mjs` in a terminal. It asks for a new owner
-password (twice, at least 12 characters) and the sync key of the main browser (Settings → "Your history on the
+password (twice, at least 16 characters; the lock and the sealed key use a million PBKDF2 rounds) and the sync key of the main browser (Settings → "Your history on the
 server" → Copy key), shows nothing you type, and writes `src/store/owner.js`. Then `npm run build`, commit and push.
 The sealed key is only as strong as the password: anyone with the script can try passwords offline, so use a long one.
 The move needs the `sync_merge_batch` database function (`supabase/migrations/20261204000000_sync_merge.sql`).

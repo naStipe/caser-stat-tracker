@@ -10,7 +10,10 @@ import { makeLock } from '../src/store/lock.js';
 import { sealKey } from '../src/store/owner-key.js';
 import { isSyncKey } from '../src/store/cloud.js';
 
-const MIN_PASSWORD = 12;
+const MIN_PASSWORD = 16;
+// The box and the lock are public, so anyone can guess passwords offline against them. A million
+// PBKDF2 rounds make each guess cost about a second in the browser; the panel pays it once per unlock.
+const ITERATIONS = 1_000_000;
 const OUT = new URL('../src/store/owner.js', import.meta.url);
 
 // One interface for every question, so piped input is not swallowed by the first one.
@@ -43,8 +46,8 @@ const key = await ask('Sync key of the main browser: ');
 if (!isSyncKey(key)) fail('That is not a sync key. Nothing was written.');
 rl.close();
 
-const lock = await makeLock(password);
-const box = await sealKey(password, key);
+const lock = await makeLock(password, ITERATIONS);
+const box = await sealKey(password, key, ITERATIONS);
 const obj = (o) => `Object.freeze(${JSON.stringify(o, null, 2).replace(/"(\w+)":/g, '$1:')})`;
 
 writeFileSync(

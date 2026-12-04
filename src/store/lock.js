@@ -30,14 +30,14 @@ export function passwordProblem(password) {
   return null;
 }
 
-/** A record to store for this password: {v, salt, hash, iter}. */
-export async function makeLock(password) {
+/** A record to store for this password: {v, salt, hash, iter}. More iterations make guessing slower. */
+export async function makeLock(password, iterations = ITERATIONS) {
   const problem = passwordProblem(password);
   if (problem) throw new Error(problem);
   const salt = new Uint8Array(16);
   crypto.getRandomValues(salt);
-  const hash = await derive(password, salt, ITERATIONS);
-  return { v: 1, salt: toB64(salt), hash: toB64(hash), iter: ITERATIONS };
+  const hash = await derive(password, salt, iterations);
+  return { v: 1, salt: toB64(salt), hash: toB64(hash), iter: iterations };
 }
 
 export function isLock(rec) {
