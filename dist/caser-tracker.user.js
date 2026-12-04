@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Caser Stat Tracker
 // @namespace    caser-stat-tracker
-// @version      0.17.0
+// @version      0.18.0
 // @description  Records your case opens and upgrades on caser.gg / caser.one and shows ROI, upgrade odds and factor statistics. Your events are stored on the tracker's server under a random sync key, which also computes the statistics; no site login or token is sent. Only item names go to CSFloat for prices.
 // @match        https://caser.gg/*
 // @match        https://www.caser.gg/*
@@ -1403,6 +1403,20 @@
           names: cleanNames(row.account_names)
         };
       },
+      /**
+       * Move every event of another key into this one (see sync_merge_batch), 5000 per request.
+       * Returns how many rows were moved. Repeating it after a failure moves what is left.
+       */
+      async mergeFrom(fromKey) {
+        if (!isSyncKey(fromKey)) throw new Error("That is not a sync key.");
+        let moved = 0;
+        for (let i = 0; i < 1e3; i++) {
+          const r = await call("POST", "/rest/v1/rpc/sync_merge_batch", { from_key: fromKey });
+          moved += Number(r?.moved) || 0;
+          if (r?.done) break;
+        }
+        return moved;
+      },
       /** Store the nickname of a site account. */
       async setName(userId, name) {
         return call("POST", "/rest/v1/rpc/sync_set_name", { user_id: String(userId), name });
@@ -1627,6 +1641,7 @@
     hash: "OPT/QrrDLKAvx4SJY6e9Kn7633HFamB3FU+tj96T6Wg=",
     iter: 2e5
   });
+  var OWNER_KEY_BOX = null;
 
   // src/store/lock.js
   function fromB64(s2) {
@@ -1652,6 +1667,44 @@
   function isGuest(rec, unlocked2, trusted, userId) {
     if (!isLock(rec) || unlocked2) return false;
     return !(userId != null && Array.isArray(trusted) && trusted.includes(userId));
+  }
+
+  // src/store/owner-key.js
+  function fromB642(s2) {
+    return Uint8Array.from(atob(s2), (c) => c.charCodeAt(0));
+  }
+  async function deriveKey(password, salt, iterations) {
+    const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  }
+  async function openKey(box, password) {
+    try {
+      if (!box || box.v !== 1 || typeof password !== "string" || !Number.isInteger(box.iter) || box.iter <= 0) return null;
+      const aes = await deriveKey(password, fromB642(box.salt), box.iter);
+      const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB642(box.iv) }, aes, fromB642(box.data));
+      const key = new TextDecoder().decode(plain);
+      return isSyncKey(key) ? key : null;
+    } catch {
+      return null;
+    }
+  }
+  async function joinOwnerHistory({ box, password, currentKey, flushOld, mergeFrom, adopt }) {
+    const ownerKey = await openKey(box, password);
+    if (!ownerKey || ownerKey === currentKey) return { joined: false, moved: 0 };
+    let moved = 0;
+    if (currentKey) {
+      await flushOld();
+      moved += await mergeFrom(ownerKey, currentKey);
+    }
+    await adopt(ownerKey);
+    if (currentKey) {
+      try {
+        moved += await mergeFrom(ownerKey, currentKey);
+      } catch (err) {
+        console.warn("[caser-tracker] could not move the last events of the old key", err);
+      }
+    }
+    return { joined: true, moved };
   }
 
   // src/stats/client.js
@@ -5233,16 +5286,17 @@ option { background: var(--surface); color: var(--text); }
       if (!lk.guest) {
         return card(
           "Owner lock",
-          lk.trusted ? `Unlocked: every account is shown. It stays unlocked while ${name} is signed in on this browser.` : "Unlocked: every account is shown. It locks again when the page reloads or another account signs in.",
+          (lk.trusted ? `Unlocked: every account is shown. It stays unlocked while ${name} is signed in on this browser.` : "Unlocked: every account is shown. It locks again when the page reloads or another account signs in.") + (ok5(lk.joinedAt) ? ` This browser joined your history ${fmtAgo(lk.joinedAt)}.` : ""),
           h("div", { class: "btns" }, btn("lock-now", "Lock now", "", () => run("lock-now", () => o.onLock(), () => "Locked. Only the signed-in account is shown.")))
         );
       }
       const unlock = () => {
         const pass = state.lockDraft || "";
         state.lockDraft = "";
-        run("lock-unlock", () => o.onUnlock(pass, !!state.lockRemember), () => {
+        run("lock-unlock", () => o.onUnlock(pass, !!state.lockRemember), (r) => {
           state.lockRemember = false;
-          return "Unlocked. Every account is shown.";
+          const joined = r && r.joined ? ` This browser joined your history (${fmtInt(r.moved)} events moved).` : "";
+          return `Unlocked. Every account is shown.${joined}`;
         });
       };
       return card(
@@ -6435,7 +6489,7 @@ Click for the sales chart.` : r.name;
   }
 
   // src/main.js
-  var VERSION = true ? "0.17.0" : "dev";
+  var VERSION = true ? "0.18.0" : "dev";
   var UPDATE_URL = true ? "https://raw.githubusercontent.com/naStipe/caser-stat-tracker/main/dist/caser-tracker.user.js" : null;
   var pageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   var site = location.hostname.replace(/^www\./, "");
@@ -6541,7 +6595,8 @@ Click for the sales chart.` : r.name;
       set: !!rec,
       guest: guest(),
       trusted: ctx.userId != null && trustedAccounts().includes(ctx.userId),
-      accountName: ctx.userId != null ? accountName(ctx.userId, knownAccounts()) : null
+      accountName: ctx.userId != null ? accountName(ctx.userId, knownAccounts()) : null,
+      joinedAt: Number(browserPrefs.get("owner:joinedAt")) || null
     };
   }
   function lockChanged() {
@@ -6551,7 +6606,7 @@ Click for the sales chart.` : r.name;
   }
   async function unlockWith(password, remember) {
     const rec = lockRecord();
-    if (!rec) return true;
+    if (!rec) return { joined: false, moved: 0 };
     if (!await checkPassword(rec, password)) {
       await new Promise((r) => setTimeout(r, 800));
       throw new Error("Wrong password.");
@@ -6561,7 +6616,23 @@ Click for the sales chart.` : r.name;
       browserPrefs.set("lock:trusted", [...trustedAccounts(), ctx.userId]);
     }
     lockChanged();
-    return true;
+    try {
+      return await joinOwnerHistory({
+        box: OWNER_KEY_BOX,
+        password,
+        currentKey: cloudKey(),
+        flushOld: () => flushOutbox().then(() => {
+        }),
+        mergeFrom: (to, from) => createCloud({ request: gmRequest, getKey: () => to }).mergeFrom(from),
+        adopt: (key) => {
+          switchKey(key);
+          browserPrefs.set("owner:joinedAt", Date.now());
+          cloudSync().catch((err) => console.warn("[caser-tracker] server sync failed", err));
+        }
+      });
+    } catch (err) {
+      throw new Error(`Unlocked, but this browser could not join your history: ${err.message || err}. It tries again at the next unlock.`);
+    }
   }
   function lockNow() {
     unlocked = false;
@@ -6794,6 +6865,10 @@ Click for the sales chart.` : r.name;
     if (!isSyncKey(key)) throw new Error("That is not a sync key. A key is 32 or more letters, digits, - or _.");
     await flushOutbox().catch(() => {
     });
+    switchKey(key);
+    return cloudSync();
+  }
+  function switchKey(key) {
     browserPrefs.set("cloud:key", key);
     browserPrefs.set("cloud:clearSeen", Date.now());
     browserPrefs.set("acct:legacy", null);
@@ -6802,7 +6877,6 @@ Click for the sales chart.` : r.name;
     lastAccountList = [];
     dashboard?.refresh();
     overlay?.refresh();
-    return cloudSync();
   }
   var cloudTicker = null;
   function startCloudTicker() {

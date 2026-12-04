@@ -14,6 +14,8 @@ import { createCloud, isSyncKey, newSyncKey, planUpload } from './store/cloud.js
 import { createRemoteStats } from './store/remote-stats.js';
 import { resolveSelection, accountName, mergeNames, streamFlag, flagComplete, progressKey, isStreamFlag } from './store/accounts.js';
 import { OWNER_LOCK, checkPassword, isGuest } from './store/lock.js';
+import { OWNER_KEY_BOX } from './store/owner.js';
+import { joinOwnerHistory } from './store/owner-key.js';
 import * as stats from './stats/client.js';
 import { checkForUpdate, compareVersions } from './update.js';
 import { mountDashboard, mountUpgradeOverlay, mountCasePanel, mountExchangePanel } from './ui/index.js';
@@ -173,6 +175,7 @@ function lockState() {
     guest: guest(),
     trusted: ctx.userId != null && trustedAccounts().includes(ctx.userId),
     accountName: ctx.userId != null ? accountName(ctx.userId, knownAccounts()) : null,
+    joinedAt: Number(browserPrefs.get('owner:joinedAt')) || null,
   };
 }
 
@@ -184,7 +187,7 @@ function lockChanged() {
 
 async function unlockWith(password, remember) {
   const rec = lockRecord();
-  if (!rec) return true;
+  if (!rec) return { joined: false, moved: 0 };
   if (!(await checkPassword(rec, password))) {
     // Slows down guessing from the panel.
     await new Promise((r) => setTimeout(r, 800));
@@ -195,7 +198,23 @@ async function unlockWith(password, remember) {
     browserPrefs.set('lock:trusted', [...trustedAccounts(), ctx.userId]);
   }
   lockChanged();
-  return true;
+  // The password also opens the owner's sync key: this browser joins the owner's history.
+  try {
+    return await joinOwnerHistory({
+      box: OWNER_KEY_BOX,
+      password,
+      currentKey: cloudKey(),
+      flushOld: () => flushOutbox().then(() => {}),
+      mergeFrom: (to, from) => createCloud({ request: gmRequest, getKey: () => to }).mergeFrom(from),
+      adopt: (key) => {
+        switchKey(key);
+        browserPrefs.set('owner:joinedAt', Date.now());
+        cloudSync().catch((err) => console.warn('[caser-tracker] server sync failed', err));
+      },
+    });
+  } catch (err) {
+    throw new Error(`Unlocked, but this browser could not join your history: ${err.message || err}. It tries again at the next unlock.`);
+  }
 }
 
 /** Back to guest view now. The signed-in account stops being trusted, or it would unlock again at once. */
@@ -502,6 +521,12 @@ async function setCloudKey(key) {
   if (!isSyncKey(key)) throw new Error('That is not a sync key. A key is 32 or more letters, digits, - or _.');
   // Events still queued under the old key go to the old history first.
   await flushOutbox().catch(() => {});
+  switchKey(key);
+  return cloudSync();
+}
+
+/** From now on this browser shows (and adds to) the history of `key`. Queued events go to the new key. */
+function switchKey(key) {
   browserPrefs.set('cloud:key', key);
   // Clears made under this key before now do not apply to this browser's data.
   browserPrefs.set('cloud:clearSeen', Date.now());
@@ -511,7 +536,6 @@ async function setCloudKey(key) {
   lastAccountList = [];
   dashboard?.refresh();
   overlay?.refresh();
-  return cloudSync();
 }
 
 let cloudTicker = null;

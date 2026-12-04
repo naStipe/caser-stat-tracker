@@ -1442,18 +1442,20 @@ export function mountDashboard(opts = {}) {
     if (!lk.guest) {
       return card(
         'Owner lock',
-        lk.trusted
+        (lk.trusted
           ? `Unlocked: every account is shown. It stays unlocked while ${name} is signed in on this browser.`
-          : 'Unlocked: every account is shown. It locks again when the page reloads or another account signs in.',
+          : 'Unlocked: every account is shown. It locks again when the page reloads or another account signs in.') +
+          (ok(lk.joinedAt) ? ` This browser joined your history ${fmtAgo(lk.joinedAt)}.` : ''),
         h('div', { class: 'btns' }, btn('lock-now', 'Lock now', '', () => run('lock-now', () => o.onLock(), () => 'Locked. Only the signed-in account is shown.'))),
       );
     }
     const unlock = () => {
       const pass = state.lockDraft || '';
       state.lockDraft = '';
-      run('lock-unlock', () => o.onUnlock(pass, !!state.lockRemember), () => {
+      run('lock-unlock', () => o.onUnlock(pass, !!state.lockRemember), (r) => {
         state.lockRemember = false;
-        return 'Unlocked. Every account is shown.';
+        const joined = r && r.joined ? ` This browser joined your history (${fmtInt(r.moved)} events moved).` : '';
+        return `Unlocked. Every account is shown.${joined}`;
       });
     };
     return card(

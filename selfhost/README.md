@@ -26,6 +26,13 @@ Apply each new file in `supabase/migrations` in one transaction (some files need
 docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -1 < supabase/migrations/<file>.sql
 ```
 
+Files in `supabase/tests` check a migration without changing anything (they roll back). Run one the same way, without
+`-1`; it prints a notice that all checks passed, or stops at the first failed check:
+
+```sh
+docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/sync_merge_batch.sql
+```
+
 ## Stats function
 
 After `npm run build`, copy `supabase/functions/stats/index.ts` and `lib.js` to

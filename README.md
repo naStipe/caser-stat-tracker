@@ -105,9 +105,22 @@ By default the tracker is in guest view: it shows only the signed-in account, ex
 "Clear all" and the sync key (the key opens every account). Enter the owner password in Settings → Owner lock (or the
 "Unlock" button under the title) to see every account. It locks again on page reload or when another account signs
 in, unless "Stay unlocked while … is signed in" is ticked; "Lock now" undoes that for the signed-in account. The
-password is built in and stored only as a salted PBKDF2 hash (`OWNER_LOCK` in `src/store/lock.js`). The lock only
+password is built in and stored only as a salted PBKDF2 hash (`OWNER_LOCK` in `src/store/owner.js`). The lock only
 hides data in the tracker's panels: anyone with the browser's developer tools can still read the sync key and, with
 it, every account's events.
+
+### Every browser in the owner's history
+
+The script also carries the owner's sync key, sealed with the owner password (`OWNER_KEY_BOX` in
+`src/store/owner.js`). Entering the password in a browser that uses another key moves that browser's events into the
+owner's history on the server and switches it to the owner's key for good; the unlock message says how many events
+moved. If the move fails, the browser keeps its own key and tries again at the next unlock.
+
+To set it up, or after changing the password: run `node tools/seal-owner.mjs` in a terminal. It asks for a new owner
+password (twice, at least 12 characters) and the sync key of the main browser (Settings → "Your history on the
+server" → Copy key), shows nothing you type, and writes `src/store/owner.js`. Then `npm run build`, commit and push.
+The sealed key is only as strong as the password: anyone with the script can try passwords offline, so use a long one.
+The move needs the `sync_merge_batch` database function (`supabase/migrations/20261204000000_sync_merge.sql`).
 
 ## Pulse monitor
 

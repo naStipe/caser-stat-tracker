@@ -428,6 +428,7 @@ const ownerOf = (e, i) => (i % 4 === 3 ? 'u2' : e.userId);
 const { createRemoteStats } = await import('../src/store/remote-stats.js');
 const { localStatsRequest } = await import('../src/server/local.js');
 let lastAccounts = [];
+let LOCK = { set: true, guest: true, trusted: false, accountName: 'preview-main', joinedAt: null };
 let ownedList = null;
 let ownedFrom = null;
 const owned = () => {
@@ -457,9 +458,12 @@ const dash = mountDashboard({
   onImportFile: async () => { await new Promise((r) => setTimeout(r, 400)); return { added: 0 }; },
   onImportHistory: async () => { await new Promise((r) => setTimeout(r, 900)); const more = makeEvents(12, Date.now() - 864e5).map((e) => ({ ...e, id: 'h' + e.id + Date.now(), source: 'import' })); EVENTS.push(...more); return { added: more.length }; },
   onClear: async () => { EVENTS = []; },
-  getStatus: () => ({ capturing: true, lastEventTs: EVENTS.length ? Math.max(...EVENTS.map((e) => e.ts)) : null, unknownResponses: 2, version: '0.2.0-preview', update: UPDATE }),
+  getStatus: () => ({ capturing: true, lastEventTs: EVENTS.length ? Math.max(...EVENTS.map((e) => e.ts)) : null, unknownResponses: 2, version: '0.2.0-preview', update: UPDATE, lock: LOCK }),
   onCheckUpdate: async () => { await new Promise((r) => setTimeout(r, 600)); UPDATE = { ...UPDATE, latest: '0.2.1', newer: true, checkedAt: Date.now() }; return UPDATE; },
   onOpenUpdate: () => console.log('[preview] open update page'),
+  // Owner lock: "Unlock" accepts any password and pretends this browser joined the owner's history.
+  onUnlock: async () => { await new Promise((r) => setTimeout(r, 400)); LOCK = { ...LOCK, guest: false, joinedAt: Date.now() }; return { joined: true, moved: 6780 }; },
+  onLock: () => { LOCK = { ...LOCK, guest: true }; },
   getHoldings: () => ({ balance: 1240.5, inventoryValue: 3810 }),
 });
 const overlay = mountUpgradeOverlay({
