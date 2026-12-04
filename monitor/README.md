@@ -295,13 +295,22 @@ watchdog leaves it alone (it already alerted).
 
 With `ALERT_URL` set, the monitor also sends a message when the "right now" card for cases or upgrades would turn
 green ("Strong link: expect the next 30 minutes above normal") and another when it stops (`src/signal.js`). Every 5
-minutes it checks whether a new 30-minute window has settled; if so it reads the half-hour totals (`monitor_hourly`,
+minutes it checks whether a new 30-minute window is due (20 minutes after it ends, see below); if so it reads the half-hour totals (`monitor_hourly`,
 all 7 days every 6 hours and the last 6 hours otherwise), the normal rates (`monitor_cal`) and a sample of arrival
 times (`monitor_rows`), and runs the dashboard's own check (`dashboard/view.js`) on them. Two differences from the
 card: the window must be at least 1 z from normal also without its 3 luckiest players (a run carried by a few
 players says nothing about anyone else), and the windows are whole half hours. Each message gives the window, its
 index with and without those players, the link, what the window after such windows returned per 1 over 7 days, and
-how long ago the window ended: rows arrive late, so the check always trails the moment by 30 minutes or more.
+how long ago the window ended.
+
+It reads each window early, 20 minutes after it ends (`SIGNAL_EARLY_MIN`), from the rows in so far. Waiting until
+80% of a window's rows have arrived, as the card does, takes over 2 hours: about half the rows come from history
+pages, read hours after the play (on 2-4 December 2026 half the rows arrived within 54 minutes, 80% only after
+20 hours; rows from revisits of players playing now: half within 19 minutes, 80% within 43). Twenty minutes after
+the window ends about 46% of its rows are in. On those days that early reading agreed with the final one at
+correlation +0.73 and predicted the next window about as well (+0.33 against +0.37). It never showed a high window
+that the final reading did not, but it missed about half of them. The link between windows is still measured on
+settled windows only. Reading earlier than 20 minutes leaves too few players in many windows.
 
 The data so far says such a window brings small hits, not money (see "What the data says about windows" above);
 the alert is there to check that for yourself. `SIGNAL_ALERTS` picks the kinds (`case,upgrade` by default, `0` for
@@ -313,7 +322,10 @@ log.
 - **ntfy** (easiest): install the ntfy app, subscribe to a long random topic name, use `https://ntfy.sh/<topic>`.
   Anyone who knows the topic name can read it, so make it hard to guess.
 - **Discord**: a channel's webhook URL, `https://discord.com/api/webhooks/...`.
-- **Telegram**: `https://api.telegram.org/bot<token>/sendMessage?chat_id=<chat id>`.
+- **Telegram**: `https://api.telegram.org/bot<token>/sendMessage?chat_id=<chat id>`. For a group, add the bot to
+  the group, send `/start@<bot name>` there, and open `https://api.telegram.org/bot<token>/getUpdates`: the group's
+  id is the negative `chat.id`. If the group later becomes a supergroup its id changes (getUpdates shows the new
+  one, starting with -100).
 
 When `ALERT_URL` is set or changed, the monitor sends "alerts are set up" once, so you know it works. It also
 saves the URL in Supabase (`monitor_private`, readable only by the secret key and the database) for the
@@ -390,6 +402,7 @@ running monitor keeps working until it is updated.
 | `COUNTER_CHECKS` | 1 | 0: check quiet players by reading both lists instead of their counters (2 requests instead of 1) |
 | `SIGNAL_ALERTS` | case,upgrade | green-signal alerts to send (`case`, `upgrade`, both, or `0`); they need `ALERT_URL` |
 | `SIGNAL_TZ` | UTC | time zone for the times in those alerts, e.g. `Europe/Helsinki` |
+| `SIGNAL_EARLY_MIN` | 20 | read each window this many minutes after it ends; 0 waits until it has settled (over 2 hours) |
 | `CASER_BASE` | https://caser.gg | site origin |
 | `PULSE_GAP_MS` | 8000 | pause between requests, at least 2000 |
 | `DATA_DIR` | ./data | state file (tokens, hash salt, known players, rows and events not yet sent) |

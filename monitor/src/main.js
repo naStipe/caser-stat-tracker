@@ -23,6 +23,8 @@
 //   SIGNAL_ALERTS         which "green signal" alerts to send (signal.js): case,upgrade (default), case, upgrade,
 //                         or 0 for none. They need ALERT_URL.
 //   SIGNAL_TZ             time zone for the times in those alerts, e.g. Europe/Helsinki, default UTC
+//   SIGNAL_EARLY_MIN      read each 30-minute window this many minutes after it ends, default 20; 0 waits until
+//                         80% of its rows have arrived (over 2 hours)
 //
 // DATA_DIR/state.json holds the latest tokens, the salt for player hashes, rows and events not yet in
 // Supabase, and the list of known players (their real site ids, so it stays on this server).
@@ -208,6 +210,7 @@ export async function createMonitor({ env, fetch: fetchFn, version, log = consol
 
   // Green-signal alerts: only with somewhere to send them.
   const signalKinds = String(env.SIGNAL_ALERTS ?? 'case,upgrade').split(',').map((k) => k.trim()).filter((k) => k === 'case' || k === 'upgrade');
+  const earlyMin = env.SIGNAL_EARLY_MIN === undefined || env.SIGNAL_EARLY_MIN === '' ? 20 : Math.max(0, Number(env.SIGNAL_EARLY_MIN) || 0);
   let signalTz = (env.SIGNAL_TZ || 'UTC').trim();
   try {
     new Intl.DateTimeFormat('en-GB', { timeZone: signalTz });
@@ -225,6 +228,7 @@ export async function createMonitor({ env, fetch: fetchFn, version, log = consol
       log,
       now,
       kinds: signalKinds,
+      earlyMs: earlyMin > 0 ? earlyMin * 60000 : null,
       clock: (ms) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: signalTz }),
     })
     : null;

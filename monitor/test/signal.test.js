@@ -118,3 +118,25 @@ test('signal: the running check reads once per settled window and sends open, th
   assert.equal(state.signal.case.state, 'closed');
   assert.equal(events.length, 2);
 });
+
+test('signal: with earlyMs the newest window is read 20 minutes after it ends, not when it has settled', async () => {
+  const cells = caseCells(60);
+  const end = start + 60 * SLOT;
+  // Rows take 2 hours to arrive: settled is 2 hours back, so the high last window would wait that long.
+  const slow = Array.from({ length: 300 }, (_, i) => ({ ts: 0, added: 2 * 3600000 + i }));
+  const late = evaluate(cells, [], 'case', end - 2 * 3600000, end + 20 * 60000);
+  assert.equal(late.to, end - 2 * 3600000);
+  assert.equal(late.early, false);
+  const early = evaluate(cells, [], 'case', end - 2 * 3600000, end + 20 * 60000, end);
+  assert.equal(early.early, true);
+  assert.equal(early.state, 'open');
+  assert.match(message('closed', early).text, /Early reading, 20 min after the window ended/);
+
+  let t = end + 21 * 60000;
+  const sent = [];
+  const cloud = { select: async (path) => (path.includes('monitor_rows') ? slow : []), selectAll: async () => cells };
+  const s = createSignal({ cloud, notifier: { send: async (code, title, text) => sent.push(text) }, state: {}, persist: () => {}, event: () => {}, now: () => t, kinds: ['case'], earlyMs: 20 * 60000 });
+  await s.tick();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /Early reading, 21 min after/);
+});

@@ -7,6 +7,8 @@
 // - The swing must hold without the window's 3 luckiest players (or unluckiest, for a low window). In the data
 //   of 3-4 December 2026 the long run of green hours for cases came almost entirely from 3 players an hour; the
 //   other players were at 0.95-1.07 of normal. A swing carried by a few players says nothing about anyone else.
+// - It reads each window 20 minutes after it ends (SIGNAL_EARLY_MIN), from the rows in so far, instead of waiting
+//   until 80% of its rows have arrived, which takes over 2 hours (see createSignal).
 // - Each message says what the window after such a window returned per 1 over the last 7 days, next to the
 //   window after any window. More wins or hits have not meant more money back.
 
@@ -106,18 +108,20 @@ export function windowCheck(cells, norm, kind, from, to, top = TOP_PLAYERS) {
 }
 
 /**
- * Whether the card would be green for this kind, for the last settled 30-minute window.
+ * Whether the card would be green for this kind, for the 30-minute window ending at `windowTo` (by default the last
+ * settled one). The 7-day link is always measured on settled windows only; `windowTo` past the settled time reads
+ * the newest window early, from the rows in so far (early: true).
  * state: 'open' (the next window is expected above normal, and that holds without the luckiest players),
  *        'closed', or 'unknown' (too few players or rows, or not enough history: the state does not change).
  */
-export function evaluate(cells, cal, kind, settled, now) {
+export function evaluate(cells, cal, kind, settled, now, windowTo = Math.floor(settled / SLOT) * SLOT) {
   const norm = normals(cells, cal);
   const series = seriesFromCells(cells, norm);
   const p = persistence(series, kind, settled, 30);
-  const to = Math.floor(settled / SLOT) * SLOT;
+  const to = windowTo;
   const from = to - SLOT;
   const w = windowCheck(cells, norm, kind, from, to);
-  const base = { kind, from, to, p, w, ageMin: Math.round((now - to) / MIN) };
+  const base = { kind, from, to, p, w, early: to > Math.floor(settled / SLOT) * SLOT, ageMin: Math.round((now - to) / MIN) };
   if (p.verdict === 'few' || w.players < MIN_PLAYERS || w.n < MIN_ROWS || w.z == null) return { ...base, state: 'unknown' };
   const strong = (p.verdict === 'carry' || p.verdict === 'reverse') && Math.abs(p.r) >= STRONG_R;
   const nextZ = strong ? p.r * w.z : null;
@@ -139,7 +143,9 @@ export function message(prev, cur, { clock, openedAt } = {}) {
   const t = clock ?? ((ms) => new Date(ms).toISOString().slice(11, 16));
   const win = `${t(cur.from)}–${t(cur.to)}`;
   const line = `${what[0].toUpperCase()}${what.slice(1)} ${f2(cur.w.index)}× normal in ${win} (z ${signed(cur.w.z)}, ${cur.w.n} ${rows} from ${cur.w.players} players; without the ${TOP_PLAYERS} luckiest: ${f2(cur.w.rest.index)}×, z ${signed(cur.w.rest.z)}).`;
-  const late = `That window ended ${cur.ageMin} min ago: rows arrive late, so the check always trails.`;
+  const late = cur.early
+    ? `Early reading, ${cur.ageMin} min after the window ended: about half of its rows are in so far (the rest come in over hours), so this is the first look, not the final one.`
+    : `That window ended ${cur.ageMin} min ago: rows arrive late, so the check always trails.`;
   if (cur.state === 'open') {
     const m = cur.p.money;
     const money = m?.high?.ci
@@ -164,7 +170,12 @@ export function lagFromSample(rows) {
 }
 
 /**
- * The running part: every `everyMs` checks whether a new 30-minute window has settled and, if so, evaluates it.
+ * The running part: every 5 minutes checks whether a new 30-minute window is due and, if so, evaluates it. With
+ * `earlyMs` a window is read that long after it ends, from the rows in so far, instead of waiting until 80% of its
+ * rows have arrived (which takes over 2 hours now that half the rows come from history pages). On the data of 2-4
+ * December 2026 a reading 20 minutes after the window predicted the next window about as well as the final one
+ * (correlation +0.33 against +0.37) and agreed with it at +0.73; it never showed a high window the final reading did
+ * not, but missed about half of them.
  * @param {Object} o
  * @param {{ select: (path: string) => Promise<any[]>, selectAll: (path: string) => Promise<any[]> }} o.cloud
  * @param {{ send: Function }} o.notifier
@@ -173,8 +184,9 @@ export function lagFromSample(rows) {
  * @param {(e: {level: string, code: string, message: string}) => void} o.event
  * @param {string[]} [o.kinds]
  * @param {(ms: number) => string} [o.clock]
+ * @param {number|null} [o.earlyMs]  read each window this long after it ends; null waits until it has settled
  */
-export function createSignal({ cloud, notifier, state, persist, event, log = console.log, now = Date.now, kinds = ['case', 'upgrade'], clock }) {
+export function createSignal({ cloud, notifier, state, persist, event, log = console.log, now = Date.now, kinds = ['case', 'upgrade'], clock, earlyMs = null }) {
   state.signal ||= {};
   let lag = null, lagAt = 0, cells = null, cellsAt = 0, cal = null, lastTo = 0, busy = false;
   const cols = 'select=slot,kind,u,band,phase,slug,n,x,y,nw,w,pe,pe2,hits';
@@ -201,7 +213,8 @@ export function createSignal({ cloud, notifier, state, persist, event, log = con
       const t = now();
       if (!lag || t - lagAt > 30 * MIN) { lag = await readLag(t); lagAt = t; }
       const settled = settledAt(lag, t).at;
-      const to = Math.floor(settled / SLOT) * SLOT;
+      const settledTo = Math.floor(settled / SLOT) * SLOT;
+      const to = earlyMs == null ? settledTo : Math.max(settledTo, Math.floor((t - earlyMs) / SLOT) * SLOT);
       if (to <= lastTo) return;
       const from = to - 7 * DAY - SLOT;
       // All 7 days every 6 hours (history reads keep filling old windows); the last 6 hours on every run.
@@ -216,7 +229,7 @@ export function createSignal({ cloud, notifier, state, persist, event, log = con
       }
       lastTo = to;
       for (const kind of kinds) {
-        const cur = evaluate(cells, cal, kind, settled, t);
+        const cur = evaluate(cells, cal, kind, settled, t, to);
         const prev = state.signal[kind] ?? { state: 'closed' };
         const msg = message(prev.state, cur, { clock, openedAt: prev.openedAt });
         if (cur.state !== 'unknown') state.signal[kind] = { state: cur.state, openedAt: cur.state === 'open' ? (prev.state === 'open' ? prev.openedAt : cur.from) : null };
