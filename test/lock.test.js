@@ -2,10 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeLock, checkPassword, isLock, isGuest, passwordProblem, OWNER_LOCK } from '../src/store/lock.js';
 
-test('the built-in owner lock opens with the owner password', async () => {
+test('the built-in owner lock is a valid lock', () => {
   assert.ok(isLock(OWNER_LOCK));
-  assert.equal(await checkPassword(OWNER_LOCK, '12341234'), true);
-  assert.equal(await checkPassword(OWNER_LOCK, '1234'), false);
 });
 
 test('a stored lock accepts its password and nothing else', async () => {

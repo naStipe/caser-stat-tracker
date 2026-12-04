@@ -6,13 +6,8 @@
 
 const ITERATIONS = 200_000;
 
-/** The fixed owner password, stored only as its hash (made with makeLock). */
-export const OWNER_LOCK = Object.freeze({
-  v: 1,
-  salt: 'pN1lTa3Gp2pKpFwxD3aHbg==',
-  hash: 'OPT/QrrDLKAvx4SJY6e9Kn7633HFamB3FU+tj96T6Wg=',
-  iter: 200000,
-});
+/** The fixed owner password, stored only as its hash (made with makeLock by tools/seal-owner.mjs). */
+export { OWNER_LOCK } from './owner.js';
 const MIN_LENGTH = 4;
 
 function toB64(bytes) {

@@ -1620,13 +1620,15 @@
     return streams.includes(stream) && (i < 0 || /^[A-Za-z0-9_-]{1,64}$/.test(s2.slice(i + 1)));
   }
 
-  // src/store/lock.js
+  // src/store/owner.js
   var OWNER_LOCK = Object.freeze({
     v: 1,
     salt: "pN1lTa3Gp2pKpFwxD3aHbg==",
     hash: "OPT/QrrDLKAvx4SJY6e9Kn7633HFamB3FU+tj96T6Wg=",
     iter: 2e5
   });
+
+  // src/store/lock.js
   function fromB64(s2) {
     return Uint8Array.from(atob(s2), (c) => c.charCodeAt(0));
   }
