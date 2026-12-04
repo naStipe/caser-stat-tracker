@@ -224,22 +224,31 @@ export function persistence(series, kind, settledAt, minutes = 30, { minExp = 10
     const start = Math.floor(Number(r.bucket) / len) * len;
     if (start + len > settledAt) continue;
     const c = rowCounts(kind, r);
-    const s = byWin.get(start) ?? { n: 0, obs: 0, exp: 0, v: 0 };
+    const s = byWin.get(start) ?? { n: 0, obs: 0, exp: 0, v: 0, sx: 0, sy: 0, money: false };
     s.n += c.n;
     s.obs += c.obs;
     s.exp += c.exp;
     s.v += c.v;
+    if (raw.sx != null) { s.sx += n0(r.sx); s.sy += n0(r.sy); s.money = true; }
     byWin.set(start, s);
   }
   const z = new Map();
   for (const [start, s] of byWin) if (s.exp >= minExp && s.v > 0) z.set(start, (s.obs - s.exp) / Math.sqrt(s.v));
   const pairs = [];
-  for (const [start, a] of z) if (z.has(start + len)) pairs.push([a, z.get(start + len)]);
+  // For money: each pair's z and the stake and return of the window after it.
+  const after = [];
+  for (const [start, a] of z) {
+    if (!z.has(start + len)) continue;
+    pairs.push([a, z.get(start + len)]);
+    const nx = byWin.get(start + len);
+    if (nx.money && nx.sx > 0) after.push({ z: a, sx: nx.sx, sy: nx.sy });
+  }
   const all = [...z.values()];
   const mean = (xs) => xs.reduce((t, x) => t + x, 0) / (xs.length || 1);
   const spread = all.length > 1 ? Math.sqrt(all.reduce((t, x) => t + (x - mean(all)) ** 2, 0) / (all.length - 1)) : null;
   const n = pairs.length;
-  if (n < 20) return { minutes, windows: all.length, pairs: n, r: null, ci: null, spread, verdict: 'few', points: pairs };
+  const money = nextMoney(after);
+  if (n < 20) return { minutes, windows: all.length, pairs: n, r: null, ci: null, spread, verdict: 'few', points: pairs, money };
   const mx = mean(pairs.map((p) => p[0]));
   const my = mean(pairs.map((p) => p[1]));
   let sxy = 0, sxx = 0, syy = 0;
@@ -254,7 +263,32 @@ export function persistence(series, kind, settledAt, minutes = 30, { minExp = 10
   const half = 1.959964 / Math.sqrt(n - 3);
   const ci = [Math.tanh(fz - half), Math.tanh(fz + half)];
   const verdict = ci[0] > 0 ? 'carry' : ci[1] < 0 ? 'reverse' : 'none';
-  return { minutes, windows: all.length, pairs: n, r, ci, spread, verdict, points: pairs };
+  return { minutes, windows: all.length, pairs: n, r, ci, spread, verdict, points: pairs, money };
+}
+
+/** Fewest windows a group needs before nextMoney gives its return per 1. */
+const MONEY_MIN_WINDOWS = 10;
+/**
+ * Return per 1 of the window after: after every window, after a window at least 1 z above normal (high) and after
+ * one at least 1 z below (low). The 95% range treats each next window as one draw (a ratio estimate over
+ * windows), so one big win counts once, inside its window. better: the window after a high one paid clearly more
+ * than the window after any one. null when the rows carry no stake data.
+ */
+function nextMoney(after) {
+  if (!after.length) return null;
+  const group = (list) => {
+    const sx = list.reduce((t, a) => t + a.sx, 0);
+    const sy = list.reduce((t, a) => t + a.sy, 0);
+    if (list.length < MONEY_MIN_WINDOWS || !(sx > 0)) return { windows: list.length, ratio: list.length && sx > 0 ? sy / sx : null, ci: null };
+    const ratio = sy / sx;
+    const k = list.length;
+    const se = Math.sqrt((k / (k - 1)) * list.reduce((t, a) => t + (a.sy - ratio * a.sx) ** 2, 0)) / sx;
+    return { windows: k, ratio, ci: [ratio - Z95 * se, ratio + Z95 * se] };
+  };
+  const all = group(after);
+  const high = group(after.filter((a) => a.z >= 1));
+  const low = group(after.filter((a) => a.z <= -1));
+  return { all, high, low, better: !!(high.ci && all.ratio != null && high.ci[0] > all.ratio) };
 }
 /** Window sizes the "does one window predict the next?" check offers, in minutes. */
 export const PREDICT_WINDOWS = [5, 10, 15, 30, 60];

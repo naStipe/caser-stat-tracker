@@ -57,7 +57,10 @@ Sections:
   minutes or hour before it, with its 95% range; dashed while rows are still arriving; grey dots when fewer than
   5 players made the window, and its range counts each player as one draw, so a window made of one player's
   streak is not 300 independent opens), and each card says whether
-  such a window has predicted the next one over the last 7 days;
+  such a window has predicted the next one over the last 7 days. When it says to expect the next window above (or
+  below) normal, it also says what the window after such windows returned per 1 over those 7 days, next to the window
+  after any window, with a 95% range that counts each window as one draw. The line is green only when that money is
+  clearly higher; otherwise it is amber: more wins or hits, not more money back;
 - **does the last 30 minutes predict the next?**: every settled window of the last 7 days against the one after it,
   as a scatter with the correlation and its 95% range. A round cloud means "right now" says nothing about the next
   half hour (that is what the first days of data show);
@@ -128,7 +131,7 @@ pairs) and −0.07 (1 hour, 49 pairs), and windows swung by 1.10 and 1.13 standa
 1.00. That is only the first 1.5 days of data, enough to rule out a large effect, not a small one; the dashboard's
 "Does the last 30 minutes predict the next?" section keeps checking.
 
-**Players are not lucky or unlucky together.** If the site lowered or raised the odds for everyone at times, players
+**Players are not lucky or unlucky together** (upgrades; for cases see the December section below). If the site lowered or raised the odds for everyone at times, players
 in the same window would share it. Over 7 to 15 November (81,000 upgrades from about 1,350 players, rows next to a
 discovery left out), the part of each window's spread that different players share was zero within noise at every
 window size from 30 minutes to a day, while each player's own results clustered (1.36 to 1.61 times the spread chance
@@ -149,6 +152,53 @@ What this adds up to: the only pattern found is tied to the player's own deposit
 how the site is treating everyone right now, and even at its best it loses money. That is what a mechanism made to
 encourage the next deposit would look like. All of it is correlation in observed data, not knowledge of how the
 site decides outcomes, and the site can change it at any time (the dashboard's day-by-day chart shows that first).
+
+## What the data says about windows, shared swings and the online count (December 2026)
+
+A second look on 4 December 2026, over the 7 days before it: 1.48 million case opens and 972,000 upgrades read from
+`monitor_rows`, and 9,000 online-counter samples. Rows next to a player's discovery are left out, as on the dashboard.
+
+**Cases: hits do move together and carry into the next window, but money does not.** For cases the "does the whole
+site shift together?" check finds a shared swing of about 4% (z about 4.5 at 30 minutes), and a 30-minute window
+predicts the next (correlation +0.36). Both hold when "normal" is each case's rate over the 24 hours before the
+window instead of over 7 days (shared 3.5-3.7%, correlation +0.28), so it is not a slow drift over the week. It is
+not only the same players either: counting only players who were not in the previous window, the link is +0.19 at
+30 minutes and +0.27 at 1 hour. But it lives in small and middle drops:
+
+| A hit is an item worth at least | Shared swing (z) | Next 30 min, correlation |
+|---|---|---|
+| 1 × the case price | 4.5 | +0.36 |
+| 1.25 × | 4.5 | +0.31 |
+| 2 × | 0.3 (none) | +0.13 |
+| 5 × | 0.5 (none) | +0.07 (none) |
+
+The drops that make money do not move together. Sorted by how good a 30-minute window was, the window after it
+returned:
+
+| This window | Next window: hits against normal | Next window: return per 1 |
+|---|---|---|
+| worst quarter | 0.97 | 0.951 |
+| best quarter | 1.03 | 0.954 |
+| all windows | | 0.953 |
+
+So a green "right now" card for cases means about 3% more small hits in the next half hour, and the same money
+back. The card now says this in its own words (see "right now" above).
+
+**A long green run on a chart is mostly a few players.** On 3-4 December the hourly hit index for cases stayed
+green from 20:00 to 11:00. In every one of those hours the 3 luckiest players held nearly all the extra hits; the
+other players were at 0.95-1.07 of normal, within chance. The run fell in the night hours, with 14-30 players an
+hour, where a few heavy openers make the whole hour. Even inside the run, return per 1 was 0.87-1.05 an hour.
+
+**Upgrades: nothing.** No shared swing (z −1.0 at 30 minutes), no link from one window to the next (−0.01 at 30
+minutes, −0.04 counting only new players), and after the best quarter of windows the next returned 0.965 per 1
+against 0.985 overall.
+
+**The online count: nothing.** The 23 largest jumps away from a stall (at least +17% against 10-20 minutes before)
+were followed by 30 minutes with case hits at 0.997 of normal and return per 1 0.931, and upgrade wins at 1.000 and
+return per 1 1.002. Any 23 random windows give 0.91-0.99 (cases) and 0.84-1.19 (upgrades), so both are ordinary.
+Over all windows the change in online count does not predict the next window (correlations −0.05 to +0.02). Large
+jumps right next to a stall, like the one on 3 December, are the outage itself: the counter stands still and the first
+reading after it jumps.
 
 ## How it samples
 
@@ -241,6 +291,23 @@ sent to your phone or chat:
 The same problem is sent at most once per 30 minutes. A stopped collector reports `running: false` and the
 watchdog leaves it alone (it already alerted).
 
+### Green-signal alerts
+
+With `ALERT_URL` set, the monitor also sends a message when the "right now" card for cases or upgrades would turn
+green ("Strong link: expect the next 30 minutes above normal") and another when it stops (`src/signal.js`). Every 5
+minutes it checks whether a new 30-minute window has settled; if so it reads the half-hour totals (`monitor_hourly`,
+all 7 days every 6 hours and the last 6 hours otherwise), the normal rates (`monitor_cal`) and a sample of arrival
+times (`monitor_rows`), and runs the dashboard's own check (`dashboard/view.js`) on them. Two differences from the
+card: the window must be at least 1 z from normal also without its 3 luckiest players (a run carried by a few
+players says nothing about anyone else), and the windows are whole half hours. Each message gives the window, its
+index with and without those players, the link, what the window after such windows returned per 1 over 7 days, and
+how long ago the window ended: rows arrive late, so the check always trails the moment by 30 minutes or more.
+
+The data so far says such a window brings small hits, not money (see "What the data says about windows" above);
+the alert is there to check that for yourself. `SIGNAL_ALERTS` picks the kinds (`case,upgrade` by default, `0` for
+none), and `SIGNAL_TZ` the time zone of the times in the messages. The opening and closing also go into the event
+log.
+
 `ALERT_URL` formats:
 
 - **ntfy** (easiest): install the ntfy app, subscribe to a long random topic name, use `https://ntfy.sh/<topic>`.
@@ -258,6 +325,8 @@ Tables and functions: `supabase/migrations/*_monitor*.sql` in the parent folder 
 
 - `monitor_rows`, `monitor_volume`, `monitor_feed`, `monitor_status`, `monitor_events`: written only by the monitor, with the
   project's **secret key** (it bypasses row level security, so it stays on the server, in `.env`).
+- For the green-signal alerts the monitor also reads `monitor_hourly`, `monitor_cal` and `monitor_rows` (arrival
+  times only) with the same key.
 - `monitor_viewers`: Supabase Auth users allowed to read. Everyone else, signed in or not, reads nothing.
 - `monitor_report`, `monitor_volume_agg`, `monitor_feed_agg`, `monitor_window_sums`, `monitor_shared`: what the
   dashboard reads, for viewers only. `monitor_shared` also reads the owner's synced deposits and upgrades
@@ -319,6 +388,8 @@ running monitor keeps working until it is updated.
 | `REVISIT_STALE_HOURS` | 24 | how often known players who last played more than 3 days ago are checked again |
 | `FEED_MAX_SECONDS` | 90 | longest drop feed interval while it brings no players to look at (30: always 30 s) |
 | `COUNTER_CHECKS` | 1 | 0: check quiet players by reading both lists instead of their counters (2 requests instead of 1) |
+| `SIGNAL_ALERTS` | case,upgrade | green-signal alerts to send (`case`, `upgrade`, both, or `0`); they need `ALERT_URL` |
+| `SIGNAL_TZ` | UTC | time zone for the times in those alerts, e.g. `Europe/Helsinki` |
 | `CASER_BASE` | https://caser.gg | site origin |
 | `PULSE_GAP_MS` | 8000 | pause between requests, at least 2000 |
 | `DATA_DIR` | ./data | state file (tokens, hash salt, known players, rows and events not yet sent) |
@@ -353,6 +424,6 @@ npm test
 ```
 
 Files: `src/parse.js` (history pages to rows), `src/collector.js` (what to read when), `src/site.js` (login token
-and requests), `src/cloud.js` (Supabase writes), `src/notify.js` (alerts), `src/main.js` (settings, events, crash
+and requests), `src/cloud.js` (Supabase writes), `src/notify.js` (alerts), `src/signal.js` (green-signal alerts), `src/main.js` (settings, events, crash
 handling), `dashboard/stats.js` (return per 1, index, ranges, comparisons), `dashboard/view.js` (database answers to
 what the page shows), `dashboard/index.html`.

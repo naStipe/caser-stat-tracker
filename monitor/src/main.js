@@ -20,6 +20,9 @@
 //   PULSE_GAP_MS          pause between requests, default 8000 (about 450 an hour), at least 2000
 //   DATA_DIR              state file, default ./data
 //   USER_AGENT            default "pulse-collector/<version> node/<version>"
+//   SIGNAL_ALERTS         which "green signal" alerts to send (signal.js): case,upgrade (default), case, upgrade,
+//                         or 0 for none. They need ALERT_URL.
+//   SIGNAL_TZ             time zone for the times in those alerts, e.g. Europe/Helsinki, default UTC
 //
 // DATA_DIR/state.json holds the latest tokens, the salt for player hashes, rows and events not yet in
 // Supabase, and the list of known players (their real site ids, so it stays on this server).
@@ -39,11 +42,13 @@ import { hashUser } from './parse.js';
 import { createSite } from './site.js';
 import { createCloud } from './cloud.js';
 import { createNotifier } from './notify.js';
+import { createSignal } from './signal.js';
 
 export const DEFAULT_SUPABASE_URL = 'https://185-159-75-155.sslip.io';
 const FLUSH_EVERY_MS = 60 * 1000;
 const LOG_EVERY_MS = 5 * 60 * 1000;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
+const SIGNAL_EVERY_MS = 5 * 60 * 1000;
 const MAX_PENDING_ROWS = 100_000;
 const MAX_PENDING_VOLUME = 10_000;
 const MAX_PENDING_EVENTS = 500;
@@ -201,6 +206,29 @@ export async function createMonitor({ env, fetch: fetchFn, version, log = consol
     },
   });
 
+  // Green-signal alerts: only with somewhere to send them.
+  const signalKinds = String(env.SIGNAL_ALERTS ?? 'case,upgrade').split(',').map((k) => k.trim()).filter((k) => k === 'case' || k === 'upgrade');
+  let signalTz = (env.SIGNAL_TZ || 'UTC').trim();
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone: signalTz });
+  } catch {
+    log(`SIGNAL_TZ ${signalTz} is not a time zone; using UTC.`);
+    signalTz = 'UTC';
+  }
+  const signal = alertUrl && signalKinds.length
+    ? createSignal({
+      cloud,
+      notifier,
+      state,
+      persist,
+      event: (e) => report(e.level, e.code, e.message, { alert: false }),
+      log,
+      now,
+      kinds: signalKinds,
+      clock: (ms) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: signalTz }),
+    })
+    : null;
+
   const startedAt = now();
   let pushed = 0;
   let cloudError = null;
@@ -307,18 +335,21 @@ export async function createMonitor({ env, fetch: fetchFn, version, log = consol
     report,
     flush,
     statusLine,
-    config: { base, gapMs, userAgent, dir, supabaseUrl, retentionDays },
+    config: { base, gapMs, userAgent, dir, supabaseUrl, retentionDays, signalKinds: signal ? signalKinds : [] },
+    signal,
     /** Collects until stop() or until the site refuses the account. */
     async run() {
       await begin();
       log(`Pulse monitor ${version}: ${base}, one request per ${gapMs / 1000} s, writing to ${supabaseUrl}`);
       const flushTimer = setInterval(() => flush(), FLUSH_EVERY_MS);
       const logTimer = setInterval(() => log(statusLine()), LOG_EVERY_MS);
+      const signalTimer = signal ? setInterval(() => signal.tick(), SIGNAL_EVERY_MS) : null;
       try {
         await collector.start();
       } finally {
         clearInterval(flushTimer);
         clearInterval(logTimer);
+        clearInterval(signalTimer);
         clearTimeout(flushSoon);
         await flush(); // also reports the final status (a stop reason shows on the dashboard)
         await saving;

@@ -738,6 +738,9 @@ function glanceCard(kind, width) {
   const forecast = !strong ? ''
     : lean ? ` Strong link: expect the next ${durationText(m)} ${lean === 'up' ? 'above' : 'below'} normal (z about ${signed(nextZ)}).`
     : ' Strong link, but this window is close to normal, so the next one should be too.';
+  // The link is about wins or hits; whether the window after paid more is a separate question, answered here.
+  const money = moneyAfter(p.money, lean, m);
+  const predictsCls = lean === 'up' ? (p.money?.better ? 'pos' : 'warn-text') : lean === 'down' ? 'neg' : p.verdict === 'carry' || p.verdict === 'reverse' ? 'warn-text' : 'muted';
   return h('section', { class: cls },
     h('div', { class: 'glance-top' },
       h('div', null, h('div', { class: 'kind', text: `${NAMES[kind][0]}, last ${durationText(m)}` }), h('div', { class: 'headline', text: word })),
@@ -745,7 +748,7 @@ function glanceCard(kind, width) {
     glanceLine({ kind, width }),
     h('div', { class: 'muted', text: detail + before }),
     completenessLine(kind, c.n, m),
-    h('div', { class: ['predicts', lean === 'up' ? 'pos' : lean === 'down' ? 'neg' : p.verdict === 'carry' || p.verdict === 'reverse' ? 'warn-text' : 'muted'], text: predicts + forecast }),
+    h('div', { class: ['predicts', predictsCls], text: predicts + forecast + money }),
     h('div', { class: 'hint', text: `Return per 1: ${fmt3(mo.recent.ratio)}, before ${fmt3(mo.base.ratio)}. Rows after ${clock(lag.at)} are still arriving (${!lag.known ? `assumed ${Math.round(lag.lagMs / 60000)} min until enough arrival times are measured` : lag.capped ? `80% take over 2 hours to arrive; windows count as complete after 2 hours` : `80% arrive within ${Math.round(lag.lagMs / 60000)} min`}). Rows so far compares this window with the earlier ones of the last 3 days at the same age: the rows they had then, against the rows they had 24 hours after they ended (12 hours until a day of such windows exists). Most rows come from reading newly found players' history, so this share swings a lot from hour to hour; early rows are not luckier or unluckier than late ones, but a low share means the reading can still move a lot.` }));
 }
 
@@ -764,6 +767,23 @@ function completenessLine(kind, n, m) {
 const signed = (v) => (ok(v) ? `${v >= 0 ? '+' : '−'}${fmt(Math.abs(v), 2)}` : DASH);
 /** Correlation from which one window's direction is taken as a forecast for the next one. */
 const STRONG_R = 0.3;
+
+/**
+ * One sentence on money in the window after, for the "right now" card: after windows as good (or bad) as this one,
+ * the next window's return per 1 against the next window's after any window. Empty without stake data or a lean.
+ */
+function moneyAfter(money, lean, minutes) {
+  if (!money || !lean) return '';
+  const g = lean === 'up' ? money.high : money.low;
+  const all = money.all;
+  if (!g?.ci || !ok(all.ratio)) return '';
+  const range = `95% range ${fmt3(g.ci[0])}–${fmt3(g.ci[1])}, ${fmtInt(g.windows)} windows`;
+  const head = ` Money: after windows this ${lean === 'up' ? 'good' : 'bad'} (z ${lean === 'up' ? '1 or more' : '−1 or less'}), the next ${durationText(minutes)} returned ${fmt3(g.ratio)} per 1 (${range}), against ${fmt3(all.ratio)} after any window.`;
+  const tail = g.ci[0] > all.ratio ? ' That is clearly more.'
+    : g.ci[1] < all.ratio ? ' That is clearly less.'
+    : ' No clear difference: more wins or hits, not more money back.';
+  return head + tail;
+}
 
 /** Each settled window against the next one, as z-scores: a round cloud means one says nothing about the other. */
 function persistenceChart({ kind, width }) {

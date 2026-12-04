@@ -2,4 +2,7 @@ node_modules
 data
 .env
 test
-dashboard
+# Only the two modules the signal alerts import (see Dockerfile).
+dashboard/*
+!dashboard/view.js
+!dashboard/stats.js

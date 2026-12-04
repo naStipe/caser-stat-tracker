@@ -799,6 +799,29 @@ test('dashboard view: whether a window predicts the next, a situation lookup, an
   assert.equal(persistence(flat, 'upgrade', start + 40 * H, 30).verdict, 'none');
   assert.equal(persistence(flat.slice(0, 10), 'upgrade', start + 10 * H, 30).verdict, 'few');
   assert.equal(persistence(flat, 'case', start + 40 * H, 30).pairs, 0);
+  // Money in the window after: windows without stake data give no money answer.
+  assert.equal(rev.money, null);
+  // Hits carry from window to window (high follows high), but the window after a high one returns the same per 1.
+  const carry = [];
+  for (let i = 0; i < 60; i++) {
+    const hi = Math.floor(i / 4) % 2 === 1;
+    carry.push({ bucket: start + i * H, kind: 'case', nh: 100, h: hi ? 40 : 20, eh: 30, vh: 21, sx: 1000, sy: i % 3 ? 900 : 1000 });
+  }
+  const c = persistence(carry, 'case', start + 60 * H, 30);
+  assert.equal(c.verdict, 'carry');
+  assert.ok(c.money, 'stake data gives a money answer');
+  // z = ±10/sqrt(21) ≈ ±2.18: every window is far from normal, half above, half below.
+  assert.equal(c.money.all.windows, 59);
+  const nextSy = carry.slice(1).reduce((t, r) => t + r.sy, 0);
+  assert.ok(Math.abs(c.money.all.ratio - nextSy / 59000) < 1e-9);
+  assert.ok(c.money.high.windows >= 25 && c.money.low.windows >= 25);
+  assert.ok(Math.abs(c.money.high.ratio - c.money.all.ratio) < 0.02, 'a high window says nothing about the next one\'s money');
+  assert.ok(c.money.high.ci[0] < c.money.all.ratio && c.money.high.ci[1] > c.money.all.ratio);
+  assert.equal(c.money.better, false);
+  // A next window that pays more after every high one does count as better.
+  const pays = carry.map((r, i) => ({ ...r, sy: i > 0 && carry[i - 1].h === 40 ? 1500 + (i % 3) * 10 : 900 + (i % 3) * 10 }));
+  const p2 = persistence(pays, 'case', start + 60 * H, 30);
+  assert.equal(p2.money.better, true);
 
   const week = {
     situations: [{ band: 'b', phase: 1, n: '400', players: 30, sx: 40000, sy: 36000, w: 60, ew: 48, vw: 42, ea: 58, gxx: 6e7, gyy: 5e7, gxy: 5.4e7 }],

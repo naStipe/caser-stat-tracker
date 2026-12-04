@@ -99,6 +99,22 @@ export function createCloud({ fetch, url, key }) {
     async updateFetch(id, fields) {
       await call('PATCH', `/rest/v1/monitor_player_fetch?id=eq.${Number(id)}`, { ...fields, updated_at: new Date().toISOString() }, 'return=minimal');
     },
+    /** Rows of one read (a /rest/v1/... path with its query). */
+    async select(path) {
+      const list = await call('GET', path, undefined, undefined, true);
+      return Array.isArray(list) ? list : [];
+    },
+    /** Every row of a read, 1000 at a time (the server's page size). The path needs an order for stable pages. */
+    async selectAll(path) {
+      const out = [];
+      for (let off = 0; ; off += BATCH) {
+        const list = await call('GET', `${path}&limit=${BATCH}&offset=${off}`, undefined, undefined, true);
+        if (!Array.isArray(list)) break;
+        out.push(...list);
+        if (list.length < BATCH) break;
+      }
+      return out;
+    },
     /** Slugs of the cases watched from the dashboard. */
     async watchList() {
       const list = await call('GET', '/rest/v1/monitor_case_watch?select=slug', undefined, undefined, true);
