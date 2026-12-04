@@ -46,3 +46,35 @@ export async function openKey(box, password) {
     return null;
   }
 }
+
+/**
+ * Join this browser to the owner's history: open the owner key with the password, move what this
+ * browser's own key holds into it, and switch to it. Nothing changes when the password does not open
+ * the key or the browser already uses it. Until the move is done the browser keeps its old key, so a
+ * failure loses nothing and the next try moves what is left.
+ * @param {{box: any, password: string, currentKey: string|null,
+ *   flushOld: () => Promise<void>,
+ *   mergeFrom: (ownerKey: string, fromKey: string) => Promise<number>,
+ *   adopt: (ownerKey: string) => Promise<void>|void}} o
+ * @returns {Promise<{joined: boolean, moved: number}>}
+ */
+export async function joinOwnerHistory({ box, password, currentKey, flushOld, mergeFrom, adopt }) {
+  const ownerKey = await openKey(box, password);
+  if (!ownerKey || ownerKey === currentKey) return { joined: false, moved: 0 };
+  let moved = 0;
+  if (currentKey) {
+    // Events still queued here go to the old key first, then everything moves.
+    await flushOld();
+    moved += await mergeFrom(ownerKey, currentKey);
+  }
+  await adopt(ownerKey);
+  if (currentKey) {
+    // A live event can reach the old key while the move runs.
+    try {
+      moved += await mergeFrom(ownerKey, currentKey);
+    } catch (err) {
+      console.warn('[caser-tracker] could not move the last events of the old key', err);
+    }
+  }
+  return { joined: true, moved };
+}
