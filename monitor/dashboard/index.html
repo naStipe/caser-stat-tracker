@@ -132,7 +132,8 @@
   .gbar .gl { color: var(--muted); }
   .gbar .gt { position: relative; height: 8px; background: var(--line); border-radius: 2px; }
   .gbar .gt i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); border-radius: 2px; transition: width 140ms ease-out; }
-  .gbar .gt b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); transition: left 140ms ease-out; }
+  .gbar.cmp { grid-template-columns: 92px 1fr 42px 52px; }
+  h3.sub { font-size: 14px; font-weight: 600; margin: 18px 0 2px; }
   .gbar .gv { text-align: right; }
   .table-wrap { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; font-size: 13px; }
@@ -1610,27 +1611,32 @@ function setLuckKind(k) {
   renderDashboard();
 }
 
-const binLabel = (b) => (b.hi == null ? `${fmt(b.lo)} and up` : b.lo >= 2 ? `${fmt(b.lo)}–${fmt(b.hi)}` : `${fmt(b.lo, 1)}–${fmt(b.hi, 1)}`);
-const luckWhat = { all: 'upgrades and case opens together', upgrade: 'upgrades', case: 'case opens' };
+const binLabel = (b) => (b.hi == null ? `${fmt(b.lo)} or more` : b.lo >= 2 ? `${fmt(b.lo)}–${fmt(b.hi)}` : `${fmt(b.lo, 1)}–${fmt(b.hi, 1)}`);
+const luckWhat = { all: 'upgrades and case opens together', upgrade: 'upgrades only', case: 'case opens only' };
+let luckHelpOpen = false;
 
-/** One group split as bars: the share of the picked players in each group, with a tick at the share among all players. */
+/**
+ * One breakdown as bars: the share of the picked players in each group. With `all` (a bar is picked), a faint column
+ * gives the same share among all players, to compare.
+ */
 function groupBars(title, counts, all) {
   const n = counts.reduce((a, b) => a + b, 0);
-  const na = all.reduce((a, b) => a + b, 0);
+  const na = all ? all.reduce((a, b) => a + b, 0) : 0;
   return h('div', { class: 'gbars' }, h('h3', { text: title }),
     LUCK_GROUPS.map((label, i) => {
       const share = n ? counts[i] / n : 0;
-      const base = na ? all[i] / na : 0;
-      return h('div', { class: 'gbar', title: `${fmtInt(counts[i])} of ${fmtInt(n)} players (${pct(share, 0)}); among all players ${pct(base, 0)}` },
+      const base = na ? all[i] / na : null;
+      return h('div', { class: ['gbar', all ? 'cmp' : ''], title: `${fmtInt(counts[i])} of ${fmtInt(n)} players${base != null ? `; among all players ${pct(base, 0)}` : ''}` },
         h('span', { class: 'gl', text: label }),
-        h('span', { class: 'gt' }, h('i', { style: `width:${(share * 100).toFixed(1)}%` }), na && n !== na ? h('b', { style: `left:${(base * 100).toFixed(1)}%` }) : null),
-        h('span', { class: 'gv num', text: n ? pct(share, 0) : DASH }));
+        h('span', { class: 'gt' }, h('i', { style: `width:${(share * 100).toFixed(1)}%` })),
+        h('span', { class: 'gv num', text: n ? pct(share, 0) : DASH }),
+        all ? h('span', { class: 'gv faint num', text: base != null ? `all ${pct(base, 0)}` : '' }) : null);
     }));
 }
 
 function luckChart(r, width, detail) {
   const W = Math.max(280, Math.floor(width));
-  const H = 230, padL = 44, padR = 10, padT = 10, padB = 34;
+  const H = 240, padL = 44, padR = 10, padT = 10, padB = 40;
   const iw = W - padL - padR, ih = H - padT - padB;
   const tailGap = 10;
   const slot = (iw - tailGap) / r.bins.length;
@@ -1638,7 +1644,7 @@ function luckChart(r, width, detail) {
   const max = Math.max(1, ...r.bins.map((b) => b.players));
   const { hi, ticks } = niceTicks(0, max, 4);
   const y = (v) => padT + ih - (v / (hi || 1)) * ih;
-  const svg = s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Players by return per 1 over the last ${luckPeriod(luckDays)}.` });
+  const svg = s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Players by how much they got back per 1 they bet, over the last ${luckPeriod(luckDays)}.` });
   for (const v of ticks) {
     const yy = Math.round(y(v)) + 0.5;
     svg.append(s('line', { x1: padL, x2: W - padR, y1: yy, y2: yy, stroke: COLORS.grid }), s('text', { x: padL - 6, y: yy + 3.5, 'text-anchor': 'end', text: fmtInt(v) }));
@@ -1650,28 +1656,32 @@ function luckChart(r, width, detail) {
     svg.append(rect);
     return rect;
   });
-  // Break-even: getting back exactly what was staked.
+  // Break even: got back exactly what they bet.
   const xe = Math.round(bx(10)) + 0.5;
   svg.append(s('line', { x1: xe, x2: xe, y1: padT, y2: padT + ih, stroke: COLORS.diag, 'stroke-width': 1.25, 'stroke-dasharray': '5 4' }));
-  if (xe + 70 < W) svg.append(s('text', { x: xe + 4, y: padT + 11, text: 'break even' }));
+  if (xe - 80 > padL) svg.append(s('text', { x: xe - 6, y: padT + 11, 'text-anchor': 'end', text: '← lost money' }));
+  if (xe + 90 < W) svg.append(s('text', { x: xe + 6, y: padT + 11, text: 'made money →' }));
   // Axis: the bin edges up to 2, then each tail bin's own label.
   for (const v of [0, 0.5, 1, 1.5, 2]) svg.append(s('text', { x: padL + v * 10 * slot, y: padT + ih + 14, 'text-anchor': v === 0 ? 'start' : 'middle', text: fmt(v, v % 1 ? 1 : 0) }));
   for (let i = 20; i < r.bins.length; i++) svg.append(s('text', { x: bx(i) + slot / 2, y: padT + ih + 14, 'text-anchor': 'middle', text: i === 22 ? '5+' : i === 21 ? '3–5' : '2–3' }));
-  svg.append(s('text', { x: padL + iw / 2, y: H - 4, 'text-anchor': 'middle', text: 'return per 1 staked' }));
+  svg.append(s('text', { x: padL + iw / 2, y: H - 4, 'text-anchor': 'middle', text: 'got back per 1 bet (1 = broke even)' }));
 
   const readout = h('div', { class: 'readout' });
   const idle = () => {
     bars.forEach((b) => b.setAttribute('fill-opacity', 0.75));
-    readout.replaceChildren(h('span', { class: 'faint', text: r.total.players ? 'Each bar is the players who got back that much per 1 they staked. Hover or tap a bar to see who they are.' : 'No player with enough rows in this period yet.' }));
+    readout.replaceChildren(h('span', { class: 'faint', text: r.total.players ? 'Each bar counts the players who got back that much for every 1 they bet. Hover or tap a bar to see who they are.' : 'No player with enough play in this period yet.' }));
     detail(null);
   };
   const pick = (i) => {
     const b = r.bins[i];
     bars.forEach((el, j) => el.setAttribute('fill-opacity', j === i ? 1 : 0.35));
     const share = r.total.players ? b.players / r.total.players : 0;
+    const net = b.y - b.x;
     readout.replaceChildren(
-      h('span', { class: 'num', text: `Got back ${binLabel(b)} per 1: ${fmtInt(b.players)} players (${pct(share, 0)})` }),
-      b.players ? h('span', { class: 'faint num', text: ` · staked ${fmtInt(b.x)} in all, got back ${fmtInt(b.y)} (${b.y >= b.x ? '+' : ''}${fmtInt(b.y - b.x)})${r.long ? '' : ` · ${fmtInt(b.n)} ${luckKind === 'case' ? 'opens' : luckKind === 'upgrade' ? 'upgrades' : 'rows'}`}` }) : null);
+      h('span', { class: 'num', text: `${fmtInt(b.players)} players (${pct(share, 0)}) got back ${binLabel(b)} per 1 bet.` }),
+      b.players ? h('span', { class: 'faint num', text: ` Together they bet ${fmtInt(b.x)} and got back ${fmtInt(b.y)}, ` }) : null,
+      b.players ? h('span', { class: ['num', net >= 0 ? 'pos' : 'neg'], text: `${net >= 0 ? '+' : '−'}${fmtInt(Math.abs(net))}` }) : null,
+      b.players ? h('span', { class: 'faint', text: '.' }) : null);
     detail(b);
   };
   const hit = s('rect', { x: padL, y: padT, width: iw, height: ih + 20, fill: 'transparent' });
@@ -1697,37 +1707,50 @@ function luckSection(width) {
   const head = h('div', { class: 'sec-head' }, h('h2', { text: 'How lucky were players?' }),
     h('div', { class: 'row', style: 'gap:6px 12px' },
       toggle(LUCK_DAYS.map((d) => [d, d === 0 ? 'All' : `${d} d`, d === 0 ? 'Everything since the monitor started' : `Last ${luckPeriod(d)}`]), luckDays, setLuckDays, 'Period', { busy: luckLoading && !c }),
-      toggle([['all', 'All', 'Upgrades and case opens together'], ['upgrade', 'Upgrades', 'Upgrades only'], ['case', 'Cases', 'Case opens only']], luckKind, setLuckKind, 'Count'),
-      toggle([['0', 'All play', 'Every row, except those next to the discovery'], ['1', 'After found', 'Only play from more than 30 minutes after each player was found']], luckAfter ? '1' : '0', setLuckAfter, 'Rows', { busy: luckLoading && !c })));
+      toggle([['all', 'Both', 'Upgrades and case opens together'], ['upgrade', 'Upgrades', 'Upgrades only'], ['case', 'Cases', 'Case opens only']], luckKind, setLuckKind, 'Games'),
+      toggle([['0', 'All', 'All their play we have'], ['1', 'After found', 'Only play from more than 30 minutes after the monitor found each player (a fairer sample, see “How to read this”)']], luckAfter ? '1' : '0', setLuckAfter, 'Play', { busy: luckLoading && !c })));
   if (!c) return [h('section', null, head, h('p', { class: luckError ? 'error' : 'faint', text: luckError ? `Could not load this chart: ${luckError}` : 'Loading…' }))];
   const r = luckReport(c.data, luckKind);
   const t = r.total;
   // "over the last 7 days", or "since 7 Nov" for everything or when the period could not reach back as far.
+  const day = (ms) => new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const clipped = r.since != null && r.since - c.from > 12 * HOUR;
-  const span = luckDays === 0 || clipped ? `since ${r.since ? new Date(r.since).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'the start'}` : `over the last ${luckPeriod(luckDays)}`;
-  const rowWord = luckKind === 'case' ? 'opens' : luckKind === 'upgrade' ? 'upgrades' : 'rows';
+  const span = luckDays === 0 || clipped ? `since ${r.since ? day(r.since) : 'the start'}` : `over the last ${luckPeriod(luckDays)}`;
+  const playWord = luckKind === 'case' ? 'opens' : luckKind === 'upgrade' ? 'upgrades' : 'upgrades or opens';
   const kpis = h('div', { class: 'kpis', style: 'margin-bottom:14px' },
-    kpi('Players', fmtInt(t.players), r.long ? `${fmtInt(r.few)} more who staked under ${fmtInt(r.minStaked)}` : `${fmtInt(r.few)} more with under ${r.minRows} ${rowWord}`),
-    kpi('In profit', t.players ? pct(t.up / t.players, 0) : DASH, `${fmtInt(t.up)} got back more than they staked`),
-    kpi('Typical player', r.median ? binLabel(r.median) : DASH, 'return per 1 of the middle player'),
-    kpi('All together', t.x ? fmt3(t.y / t.x) : DASH, `${fmtInt(t.y)} back on ${fmtInt(t.x)} staked`, t.x ? sign(t.y / t.x - 1) : null));
-  const detailBox = h('div', { class: 'split' });
+    kpi('Players', fmtInt(t.players), r.long ? `not counted: ${fmtInt(r.few)} who bet under ${fmtInt(r.minStaked)}` : `not counted: ${fmtInt(r.few)} with under ${r.minRows} ${playWord}`),
+    kpi('Made money', t.players ? pct(t.up / t.players, 0) : DASH, `${fmtInt(t.up)} got back more than they bet`),
+    kpi('Middle player', r.median ? binLabel(r.median) : DASH, 'got back per 1 bet'),
+    kpi('Everyone together', t.x ? fmt3(t.y / t.x) : DASH, `got back per 1 bet (${fmtInt(t.y)} on ${fmtInt(t.x)})`, t.x ? sign(t.y / t.x - 1) : null));
+
+  const whoHead = h('div', { class: 'faint small-text' });
+  const detailBox = h('div', { class: 'split', style: 'margin-top:6px' });
   const detail = (b) => {
     const src = b ?? t;
-    const who = b ? `players who got back ${binLabel(b)} per 1` : 'all players';
+    whoHead.textContent = b ? `The ${fmtInt(b.players)} players who got back ${binLabel(b)} per 1 bet, next to all players:` : 'All players. Hover a bar to see one group.';
     detailBox.replaceChildren(
-      groupBars(`Total staked ${span}, ${who}`, src.sg, t.sg),
-      r.long ? h('p', { class: 'faint small-text', text: `Biggest single win and row counts are kept only since ${r.detailSince ? new Date(r.detailSince).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'recently'} (single rows are deleted after 9 days), so this period shows the stake split only.` }) : groupBars(`Biggest single win, ${who}`, src.wg, t.wg));
+      groupBars(`How much they bet in total (${span.replace(/^over the /, '')})`, src.sg, b ? t.sg : null),
+      r.long ? h('p', { class: 'faint small-text', text: `Biggest single win is only kept since ${r.detailSince ? day(r.detailSince) : 'recently'}, so it is not shown for this period.` }) : groupBars('Their biggest single win', src.wg, b ? t.wg : null));
   };
   const chart = luckChart(r, width, detail);
+
+  const notes = [
+    `Each player counts once: everything they got back (items won, at the site’s prices) divided by everything they bet ${span}, counting ${luckWhat[luckKind]}. 1 means they broke even, 0.5 means they lost half.`,
+    r.long
+      ? `Players who bet under ${fmtInt(r.minStaked)} in all are not counted, since a little play says nothing about luck (for periods reaching back before ${r.detailSince ? day(r.detailSince) : 'the detailed totals'}, the number of plays is not kept).`
+      : `Players with fewer than ${r.minRows} ${playWord} are not counted, since a few plays say nothing about luck.`,
+    'The monitor finds players through the site’s big-win feed. So big spenders are over-represented, and players who never win big are missing. Play from 2 hours before to 30 minutes after a player was found is always left out.',
+    luckAfter
+      ? `“After found” counts only play from more than 30 minutes after the monitor found each player${clipped ? ` (known only since ${day(r.since)}, so the period starts there)` : ''}. Players are found right after a big win, so their earlier play was picked for being lucky; play after it is fair, but covers only players the monitor saw playing again.`
+      : 'With “All” play, the sample leans lucky: players are found right after a big win, so their earlier play was picked for being lucky. “After found” counts only play after that.',
+  ];
   return [h('section', null, head, kpis, chart,
-    h('div', { class: 'legend', style: 'margin-top:10px' },
+    h('div', { class: 'legend', style: 'margin-top:8px' },
       h('span', null, h('i', { style: `background:${COLORS.line};height:8px` }), 'Lost money'),
-      h('span', null, h('i', { style: `background:${COLORS.pos};height:8px` }), 'In profit'),
-      h('span', null, h('i', { style: `background:${COLORS.marker};width:2px;height:10px` }), 'Tick: share among all players')),
-    detailBox,
-    luckAfter ? h('p', { class: 'hint', text: `After found: only play from more than 30 minutes after each player was found${clipped ? ` (which the stored totals know only since ${new Date(r.since).toLocaleDateString([], { month: 'short', day: 'numeric' })}, so the period starts there)` : ''}. Players are found right after a big win, so their play before it was picked for being lucky; play after it is a fair sample, but only covers players the monitor saw playing again, which leans towards regulars.` }) : null,
-    h('p', { class: 'hint', text: `Each player’s return per 1 ${span}: everything they got back (items won, at the site’s prices) against everything they staked, counting ${luckWhat[luckKind]}. ${r.long ? `Players who staked under ${fmtInt(r.minStaked)} in all are left out (row counts are kept only since ${r.detailSince ? new Date(r.detailSince).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'recently'})` : `Players with fewer than ${r.minRows} rows are left out`}, since one open says nothing about luck, and so are the rows next to a player’s discovery (they were found right after a big win). Hover a bar to see whether those players are small or big spenders${r.long ? '' : ' and how big their best single win was'}; the white tick shows the same share among all players, so a bar far from its tick means that group is unusual there. The monitor finds players through the big-win feed, so big spenders are over-represented and, unless “After found” is on, the sample leans lucky.` }))];
+      h('span', null, h('i', { style: `background:${COLORS.pos};height:8px` }), 'Made money')),
+    h('h3', { class: 'sub', text: 'Who are they?' }), whoHead, detailBox,
+    h('details', { class: 'help', open: luckHelpOpen, ontoggle: (e) => { luckHelpOpen = e.target.open; } },
+      h('summary', { text: 'How to read this' }), notes.map((x) => h('p', { text: x }))))];
 }
 
 function monitorTab(v) {
