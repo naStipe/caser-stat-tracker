@@ -240,8 +240,10 @@ export function feedItems(body) {
 
 /**
  * A watched case's public page data -> {slug, ts, opens, price, items: [{name, price, chance}]}, or null.
- * Custom cases (/api/game/custom-cases/{slug}) publish each item's chance (percent) and the case's total opens;
- * official ones (/api/game/cases/{slug}) publish neither, so their chance and opens are null.
+ * Chances are in percent. Custom cases (/api/game/custom-cases/{slug}) publish chancePercent per item; official ones
+ * (/api/game/cases/{slug}) publish an `odds` list since December 2026: one entry per drop (StatTrak variants are
+ * their own entry) with chance as a fraction and tickets of case.ticket_space. Both show the case's total opens.
+ * A case without either has null chances.
  */
 export function caseSnap(body, slug, ts) {
   const d = obj(unwrap(body));
@@ -250,12 +252,27 @@ export function caseSnap(body, slug, ts) {
   const price = num(c.price);
   if (!(price > 0)) return null;
   const items = [];
-  for (const raw of arr(d.items ?? c.items)) {
-    const r = obj(raw);
-    if (!r) continue;
-    const it = item(r);
-    if (!it.name) continue;
-    items.push({ name: it.name, price: it.price, chance: numOrNull(r.chancePercent ?? r.chance) });
+  const odds = arr(d.odds);
+  if (odds.length) {
+    const space = num(c.ticket_space ?? c.ticketSpace);
+    const rows = odds.map(obj).filter(Boolean);
+    const byTickets = space > 0 && rows.every((r) => numOrNull(r.tickets) !== null);
+    const sum = rows.reduce((s, r) => s + num(r.chance), 0);
+    const scale = Math.abs(sum - 1) < 0.01 ? 100 : 1;
+    for (const r of rows) {
+      const it = item(r);
+      if (!it.name) continue;
+      const raw = numOrNull(r.chance);
+      items.push({ name: it.name, price: it.price, chance: byTickets ? (num(r.tickets) / space) * 100 : raw === null ? null : raw * scale });
+    }
+  } else {
+    for (const raw of arr(d.items ?? c.items)) {
+      const r = obj(raw);
+      if (!r) continue;
+      const it = item(r);
+      if (!it.name) continue;
+      items.push({ name: it.name, price: it.price, chance: numOrNull(r.chancePercent ?? r.chance) });
+    }
   }
   const opens = numOrNull(c.totalOpens ?? c.total_opens);
   return { slug: String(c.slug ?? slug), ts, opens: opens == null ? null : Math.round(opens), price, items };

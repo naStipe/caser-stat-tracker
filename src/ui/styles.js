@@ -389,7 +389,15 @@ export const CASE_PANEL_CSS = `
 .item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .item .r { display: flex; flex-direction: column; align-items: flex-end; flex: none; }
 .item .price { font-weight: 600; }
+.item .price .mult { font-size: 11px; font-weight: 600; margin-left: 5px; }
 .item .second { color: var(--muted); font-size: 11px; }
+.odds { margin-top: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-size: 12px; }
+.odds .lt { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
+.odds dl { margin: 0; display: grid; gap: 2px; }
+.odds .line { display: flex; justify-content: space-between; gap: 10px; }
+.odds dt { color: var(--muted); }
+.odds dd { margin: 0; text-align: right; font-weight: 550; white-space: nowrap; }
+.odds .how { margin: 6px 0 0; color: var(--faint); font-size: 11px; line-height: 1.4; }
 @media (max-width: 640px) { .cpanel { top: auto; bottom: 64px; right: 16px; max-height: 60vh; } }
 `;
 

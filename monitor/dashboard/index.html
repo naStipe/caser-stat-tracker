@@ -1529,17 +1529,21 @@ function caseSection(v) {
     if (r.matches.length) body.push(h('p', { class: 'muted' }, 'Did you mean: ', ...r.matches.flatMap((m, i) => [i ? ', ' : '', h('button', { type: 'button', class: 'linkish', text: m, onclick: () => lookupCase(m) })]), '?'));
   } else if (r) {
     const m = r.money;
+    // The case's published chances, when its page was read (a watched case): what these numbers should come to.
+    const po = st.watch?.odds?.known ? st.watch.odds : null;
+    const vsRet = po && m.ci ? (m.ci[0] > po.ret ? ', above' : m.ci[1] < po.ret ? ', below' : ', within range') : '';
     body.push(h('div', { class: 'kpis' },
-      kpi('Return per 1', fmt3(m.ratio), m.ci ? `range ${fmt3(m.ci[0])}–${fmt3(m.ci[1])}` : `range needs 5 or more players`, ok(m.ratio) ? (m.ci ? clearOf1(m.ci) : sign(m.ratio - 1)) : null),
-      kpi('Site keeps', ok(r.houseEdge) ? pct(r.houseEdge) : DASH, `${fmtAmount(r.staked - r.returned)} of ${fmtAmount(r.staked)} paid`),
+      kpi('Return per 1', fmt3(m.ratio), `${m.ci ? `range ${fmt3(m.ci[0])}–${fmt3(m.ci[1])}` : `range needs 5 or more players`}${po ? `; published ${fmt3(po.ret)}${vsRet}` : ''}`, ok(m.ratio) ? (m.ci ? clearOf1(m.ci) : sign(m.ratio - 1)) : null),
+      kpi('Site keeps', ok(r.houseEdge) ? pct(r.houseEdge) : DASH, `${fmtAmount(r.staked - r.returned)} of ${fmtAmount(r.staked)} paid${po ? `; published ${pct(1 - po.ret)}` : ''}`),
       kpi('Opens', fmtInt(r.n), `${fmtInt(r.players)} players`),
-      kpi('Hit rate', pct(r.hitRate), `${fmtInt(r.hits)} drops worth the price or more`),
+      kpi('Hit rate', pct(r.hitRate), `${fmtInt(r.hits)} drops worth the price or more${po ? `; published ${pct(po.hitChance, 2)}, ${fmt(po.hitChance * r.n, 1)} expected` : ''}`),
       kpi('Price', fmtAmount(r.price), r.first ? `data since ${new Date(r.first).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : null)),
-      caseChart({ r, spec: st.spec, width }));
+      caseChart({ r, spec: st.spec, width, ref: po?.ret ?? null }));
+    if (!po && st.watch && !st.watch.watched) body.push(h('p', { class: 'faint small-text', text: 'Watch this case to read its published chances: the numbers above are then compared with what the chances promise.' }));
     if (nearText) body.push(h('p', { class: 'faint small-text', text: nearText.trim() }));
   }
   return h('section', null, head, form, ...body,
-    h('p', { class: 'hint', text: 'Paste a case page link (or just the part after /cases/) and press Show. Followed players: the monitor follows at most 30 players at a time, found on the drop line, so this part is a sample. Return per 1: what players got back for each 1 they paid for this case, from every open the monitor saw; above 1 means players came out ahead. The range is clustered by player, so one lucky player counts as one sample, not as many opens: with few players it is wide, and a single big drop can move the return a lot. Site keeps: the share of what was paid that players did not get back. The line is the return so far from the start of the range; dots are each window on its own. Click a case in the table below to look it up. Opens next to the moment a player was found (right after a big win) are left out, as everywhere on this page. Custom cases (made by players) were not kept before 16 November 2026.' }));
+    h('p', { class: 'hint', text: 'Paste a case page link (or just the part after /cases/) and press Show. Followed players: the monitor follows at most 30 players at a time, found on the drop line, so this part is a sample. Return per 1: what players got back for each 1 they paid for this case, from every open the monitor saw; above 1 means players came out ahead. The range is clustered by player, so one lucky player counts as one sample, not as many opens: with few players it is wide, and a single big drop can move the return a lot. Site keeps: the share of what was paid that players did not get back. The line is the return so far from the start of the range; dots are each window on its own. Click a case in the table below to look it up. Opens next to the moment a player was found (right after a big win) are left out, as everywhere on this page. Custom cases (made by players) were not kept before 16 November 2026. Published: the return, share kept and hit rate the site’s own chances promise (official cases publish chances since December 2026; the page is read while the case is watched); “within range” means the players’ result is what those chances would give.' }));
 }
 
 function tablesTab(v) {

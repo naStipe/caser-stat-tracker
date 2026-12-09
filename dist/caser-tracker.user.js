@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Caser Stat Tracker
 // @namespace    caser-stat-tracker
-// @version      0.18.1
+// @version      0.19.0
 // @description  Records your case opens and upgrades on caser.gg / caser.one and shows ROI, upgrade odds and factor statistics. Your events are stored on the tracker's server under a random sync key, which also computes the statistics; no site login or token is sent. Only item names go to CSFloat for prices.
 // @match        https://caser.gg/*
 // @match        https://www.caser.gg/*
@@ -710,8 +710,8 @@
     if (!(targetPrice > 0)) return null;
     const ownPrice = firstPrice(own);
     if (!(ownPrice > 0)) return null;
-    const chanceText = doc.querySelector('[data-testid="upgrade-spinner-chance-value"]')?.textContent ?? "";
-    const chanceShown = parsePrice(chanceText.replace("%", ""));
+    const chanceText2 = doc.querySelector('[data-testid="upgrade-spinner-chance-value"]')?.textContent ?? "";
+    const chanceShown = parsePrice(chanceText2.replace("%", ""));
     let stake = null;
     if (chanceShown !== null && chanceShown > 0 && chanceShown < 100) stake = chanceShown / 103 * targetPrice;
     else stake = ownPrice;
@@ -740,23 +740,47 @@
       price: num(it.price),
       image: typeof it.image === "string" ? it.image : null,
       rarity: it.rarity != null ? String(it.rarity) : null,
-      chance: numOrNull(o.chancePercent ?? o.chance ?? it.chance ?? null)
+      chance: numOrNull(o.chancePercent ?? o.chance ?? it.chance ?? null),
+      tickets: null,
+      range: null
     };
+  }
+  function oddsItems(odds, ticketSpace) {
+    const items = odds.map((raw) => {
+      const it = toCaseItem(raw);
+      const tickets = numOrNull(raw.tickets);
+      const from = numOrNull(raw.range_from ?? raw.rangeFrom);
+      const to = numOrNull(raw.range_to ?? raw.rangeTo);
+      return { ...it, tickets, range: from !== null && to !== null ? [from, to] : null };
+    });
+    const allTickets = ticketSpace > 0 && items.every((i) => i.tickets !== null);
+    const sum = items.reduce((s2, i) => s2 + (i.chance ?? 0), 0);
+    const scale = Math.abs(sum - 1) < 0.01 ? 100 : 1;
+    for (const i of items) {
+      if (allTickets) i.chance = i.tickets / ticketSpace * 100;
+      else if (i.chance !== null) i.chance *= scale;
+    }
+    return items;
   }
   function caseInfoFromResponse(body, hint = {}) {
     const d = obj2(unwrap2(body));
     if (!d) return null;
     const c = obj2(d.case) ?? d;
-    const items = arr2(d.items ?? c.items).map(toCaseItem).filter((i) => i.price > 0 || i.chance !== null);
+    const ticketSpace = numOrNull(c.ticket_space ?? c.ticketSpace);
+    const odds = arr2(d.odds ?? c.odds);
+    const items = (odds.length ? oddsItems(odds, ticketSpace ?? 0) : arr2(d.items ?? c.items).map(toCaseItem)).filter((i) => i.price > 0 || i.chance !== null);
     if (!items.length) return null;
     const slug = String(c.slug ?? hint.slug ?? "");
     if (!slug) return null;
+    const opens = numOrNull(c.total_opens ?? c.totalOpens);
     return {
       slug,
       title: String(c.title ?? c.name ?? slug),
       price: num(c.price),
       custom: !!hint.custom || !obj2(d.case),
-      items
+      items,
+      ticketSpace: ticketSpace !== null && ticketSpace > 0 ? ticketSpace : null,
+      opens: opens !== null && opens >= 0 ? Math.round(opens) : null
     };
   }
   async function fetchCaseInfo(fetchFn, slug) {
@@ -2037,6 +2061,11 @@
   }
 
   // src/stats/caseodds.js
+  function opensForEvenChance(p) {
+    if (!(p > 0)) return null;
+    if (p >= 0.5) return 1;
+    return Math.ceil(Math.log(0.5) / Math.log(1 - p));
+  }
   function caseOdds(info) {
     const items = Array.isArray(info?.items) ? info.items : [];
     const casePrice = Number(info?.price) > 0 ? Number(info.price) : 0;
@@ -2044,17 +2073,42 @@
     const withChance = sorted.filter((i) => typeof i.chance === "number" && Number.isFinite(i.chance));
     const chanceSum = withChance.length ? withChance.reduce((s2, i) => s2 + i.chance, 0) : null;
     const hasChances = sorted.length > 0 && withChance.length === sorted.length && Math.abs(chanceSum - 100) < 0.5;
-    const ev = hasChances ? sorted.reduce((s2, i) => s2 + i.price * (i.chance / chanceSum), 0) : null;
+    for (const i of sorted) {
+      i.p = hasChances ? i.chance / chanceSum : null;
+      i.oneIn = i.p > 0 ? 1 / i.p : null;
+    }
+    const share = (test) => hasChances ? sorted.reduce((s2, i) => s2 + (test(i) ? i.p : 0), 0) : null;
+    const ev = hasChances ? sorted.reduce((s2, i) => s2 + i.price * i.p, 0) : null;
+    let median2 = null;
+    if (hasChances) {
+      let cum = 0;
+      for (let k = sorted.length - 1; k >= 0; k--) {
+        cum += sorted[k].p;
+        if (cum >= 0.5 - 1e-9) {
+          median2 = sorted[k].price;
+          break;
+        }
+      }
+    }
+    const best = sorted[0];
+    const topP = hasChances && best ? share((i) => i.price === best.price) : null;
     const pick = (i) => i ? { name: i.name, price: i.price } : null;
     return {
       n: sorted.length,
       casePrice,
+      ticketSpace: Number(info?.ticketSpace) > 0 ? Number(info.ticketSpace) : null,
+      opens: typeof info?.opens === "number" && Number.isFinite(info.opens) ? info.opens : null,
       min: pick(sorted[sorted.length - 1]),
-      max: pick(sorted[0]),
+      max: pick(best),
       hasChances,
       chanceSum,
       ev,
       evRatio: ev !== null && casePrice > 0 ? ev / casePrice : null,
+      profit: casePrice > 0 ? share((i) => i.price >= casePrice) : null,
+      double: casePrice > 0 ? share((i) => i.price >= 2 * casePrice) : null,
+      halfLoss: casePrice > 0 ? share((i) => i.price < casePrice / 2) : null,
+      median: median2,
+      top: topP > 0 ? { name: best.name, price: best.price, p: topP, oneIn: 1 / topP, evenOpens: opensForEvenChance(topP) } : null,
       items: sorted
     };
   }
@@ -2629,7 +2683,15 @@ option { background: var(--surface); color: var(--text); }
 .item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .item .r { display: flex; flex-direction: column; align-items: flex-end; flex: none; }
 .item .price { font-weight: 600; }
+.item .price .mult { font-size: 11px; font-weight: 600; margin-left: 5px; }
 .item .second { color: var(--muted); font-size: 11px; }
+.odds { margin-top: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-size: 12px; }
+.odds .lt { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
+.odds dl { margin: 0; display: grid; gap: 2px; }
+.odds .line { display: flex; justify-content: space-between; gap: 10px; }
+.odds dt { color: var(--muted); }
+.odds dd { margin: 0; text-align: right; font-weight: 550; white-space: nowrap; }
+.odds .how { margin: 6px 0 0; color: var(--faint); font-size: 11px; line-height: 1.4; }
 @media (max-width: 640px) { .cpanel { top: auto; bottom: 64px; right: 16px; max-height: 60vh; } }
 `;
   var OVERLAY_CSS = `
@@ -5942,6 +6004,9 @@ option { background: var(--surface); color: var(--text); }
   // src/ui/casepanel.js
   var COLLAPSED_KEY2 = "cst.ui.casePanelCollapsed";
   var POLL_MS2 = 500;
+  function oneInText(n) {
+    return n < 10 ? fmtNumber(n, 1) : fmtInt(n);
+  }
   function icon2(d) {
     return s(
       "svg",
@@ -6019,12 +6084,14 @@ option { background: var(--surface); color: var(--text); }
       const c = cur();
       ttl.textContent = info.title;
       const multText = (m) => m === null ? "" : fmtMult(m);
-      const outcome = (label, it) => h(
+      const chanceText2 = (pct) => fmtChance(pct, pct < 0.01 ? 4 : pct < 1 ? 3 : 2);
+      const outcome = (label, it, extra) => h(
         "div",
         { class: "box" },
         h("div", { class: "k", text: label }),
         h("div", { class: "v num" }, it ? fmtMoney(it.price, c) : DASH, it && odds.casePrice > 0 ? h("span", { class: ["x", signClass(it.price - odds.casePrice)], text: multText(it.price / odds.casePrice) }) : null),
-        h("div", { class: "s", title: it ? it.name : "", text: it ? it.name : "" })
+        h("div", { class: "s", title: it ? it.name : "", text: it ? it.name : "" }),
+        extra ? h("div", { class: "s num", text: extra }) : null
       );
       let evBox;
       if (odds.hasChances) {
@@ -6039,7 +6106,11 @@ option { background: var(--surface); color: var(--text); }
             fmtMoney(odds.ev, c),
             ratio !== null ? h("span", { class: ["x", signClass(ratio - 1)], text: `return ${fmtNumber(ratio, 3)}` }) : null
           ),
-          h("div", { class: "s", text: odds.casePrice > 0 ? `${fmtMoney(odds.ev - odds.casePrice, c, { sign: true })} per open on average, by the site's chances.` : "Free case." })
+          h(
+            "div",
+            { class: "s wrap" },
+            odds.casePrice > 0 ? `${fmtMoney(odds.ev - odds.casePrice, c, { sign: true })} per open on average, by the site's chances${ratio !== null && ratio < 1 ? `: the site keeps ${fmtPct(1 - ratio, 1)} of what is paid` : ""}.` : "Free case."
+          )
         );
       } else {
         evBox = h(
@@ -6050,28 +6121,51 @@ option { background: var(--surface); color: var(--text); }
           h("div", { class: "s wrap", text: "The site does not publish drop chances for this case, only prices." })
         );
       }
+      const meta = [`${fmtInt(odds.n)} items \xB7 case price `, h("b", { class: "num", text: odds.casePrice > 0 ? fmtMoney(odds.casePrice, c) : "free" })];
+      if (odds.opens !== null) meta.push(" \xB7 opened ", h("b", { class: "num", text: fmtInt(odds.opens) }), " times");
       const head = h(
         "div",
         { class: "sum" },
-        h("p", { class: "meta" }, `${fmtInt(odds.n)} items \xB7 case price `, h("b", { class: "num", text: odds.casePrice > 0 ? fmtMoney(odds.casePrice, c) : "free" })),
-        h("div", { class: "grid" }, outcome("Cheapest drop", odds.min), outcome("Best drop", odds.max), evBox)
+        h("p", { class: "meta" }, ...meta),
+        h("div", { class: "grid" }, outcome("Cheapest drop", odds.min), outcome("Best drop", odds.max, odds.top ? `1 in ${oneInText(odds.top.oneIn)} opens` : null), evBox),
+        odds.hasChances ? meaning(odds, c) : null
       );
-      const rows = odds.items.map(
-        (it) => h(
+      const rows = odds.items.map((it) => {
+        const tip = [it.name];
+        if (it.oneIn !== null) tip.push(`About 1 drop in ${oneInText(it.oneIn)} opens.`);
+        if (it.tickets !== null && odds.ticketSpace) tip.push(`${fmtInt(it.tickets)} of ${fmtInt(odds.ticketSpace)} tickets${it.range ? ` (numbers ${fmtInt(it.range[0])} to ${fmtInt(it.range[1] - 1)})` : ""}.`);
+        return h(
           "li",
-          { class: "item" },
+          { class: "item", title: tip.join("\n") },
           it.image ? h("img", { src: it.image, alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" }) : h("span", { class: "noimg" }),
-          h("span", { class: "name", title: it.name, text: it.name }),
+          h("span", { class: "name", text: it.name }),
           h(
             "span",
             { class: "r" },
-            h("span", { class: "price num", text: fmtMoney(it.price, c) }),
-            h("span", { class: "second num" }, it.mult !== null ? h("span", { class: signClass(it.mult - 1), text: fmtMult(it.mult) }) : null, odds.hasChances && it.mult !== null ? " \xB7 " : null, odds.hasChances ? fmtChance(it.chance, it.chance < 0.01 ? 4 : it.chance < 1 ? 3 : 2) : null)
+            h("span", { class: "price num" }, fmtMoney(it.price, c), it.mult !== null ? h("span", { class: ["mult", signClass(it.mult - 1)], text: fmtMult(it.mult) }) : null),
+            odds.hasChances ? h("span", { class: "second num" }, chanceText2(it.chance), it.oneIn !== null ? h("span", { class: "faint", text: ` \xB7 1 in ${oneInText(it.oneIn)}` }) : null) : null
           )
-        )
-      );
-      const listHead = h("div", { class: "lhead" }, h("span", { text: "Item" }), h("span", { text: odds.hasChances ? "Price \xB7 \xD7case \xB7 chance" : "Price \xB7 \xD7case" }));
+        );
+      });
+      const listHead = h("div", { class: "lhead" }, h("span", { text: "Item" }), h("span", { text: odds.hasChances ? "Price \xD7case \xB7 chance \xB7 1 in N" : "Price \xD7case" }));
       content.replaceChildren(head, listHead, h("ul", { class: "items" }, ...rows));
+    }
+    function meaning(odds, c) {
+      const pctText = (p) => p === null ? DASH : fmtPct(p, p > 0 && p < 1e-3 ? 3 : 1);
+      const line = (label, value, sub, title) => h("div", { class: "line", title: title || null }, h("dt", { text: label }), h("dd", { class: "num" }, value, sub ? h("span", { class: "faint", text: ` \xB7 ${sub}` }) : null));
+      const lines = [];
+      if (odds.casePrice > 0) {
+        lines.push(
+          line("Worth the price or more", pctText(odds.profit), odds.profit > 0 ? `1 in ${oneInText(1 / odds.profit)}` : null, "Chance one open drops an item worth at least the case price."),
+          line("Worth x2 or more", pctText(odds.double), odds.double > 0 ? `1 in ${oneInText(1 / odds.double)}` : null, "Chance one open drops an item worth at least twice the case price."),
+          line("Worth under half", pctText(odds.halfLoss), null, "Chance one open drops an item worth less than half the case price.")
+        );
+      }
+      if (odds.median !== null) lines.push(line("Half of opens drop at most", fmtMoney(odds.median, c), null, "The median drop: half of all opens give an item worth this or less."));
+      if (odds.top?.evenOpens) lines.push(line("Best drop, 50% chance in", `${fmtInt(odds.top.evenOpens)} opens`, null, `Opens needed for an even chance of at least one ${odds.top.name}.`));
+      const top = odds.top;
+      const how = odds.ticketSpace && top ? `Each open draws 1 ticket out of ${fmtInt(odds.ticketSpace)}; an item's chance is its share of tickets. The best drop holds ${fmtInt(top.p * odds.ticketSpace)} tickets: ${chanceText(top.p * 100)}, about 1 in ${oneInText(top.oneIn)} opens. Chances hold over many opens; a short run can land far from them.` : "A chance is how often an item drops over many opens; 1 in N means one drop per N opens on average. A short run can land far from it.";
+      return h("div", { class: "odds" }, h("div", { class: "lt", text: "What the chances mean" }), h("dl", null, ...lines), h("p", { class: "how", text: how }));
     }
     function tick() {
       attach(host);
@@ -6503,7 +6597,7 @@ Click for the sales chart.` : r.name;
   }
 
   // src/main.js
-  var VERSION = true ? "0.18.1" : "dev";
+  var VERSION = true ? "0.19.0" : "dev";
   var UPDATE_URL = true ? "https://raw.githubusercontent.com/naStipe/caser-stat-tracker/main/dist/caser-tracker.user.js" : null;
   var pageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   var site = location.hostname.replace(/^www\./, "");

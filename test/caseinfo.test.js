@@ -99,3 +99,48 @@ test('fetchCaseInfo falls back to the custom endpoint on 404', async () => {
   assert.equal(info.custom, true);
   assert.equal(info.items.length, 2);
 });
+
+// Official case since December 2026: `odds` lists every drop with its chance (fraction) and its tickets.
+const officialOdds = {
+  case: { id: '111', title: 'Magnum', slug: 'magnum', price: '19.000', total_opens: 197634721, ticket_space: 1000000 },
+  items: [{ id: '1609', marketName: 'P90 | Wave Breaker (Well-Worn)', price: '59.920' }],
+  odds: [
+    { id: '10817', marketName: 'Twin Turbo', price: '189.610', chance: '0.000907', tickets: 907, range_from: 998137, range_to: 999044 },
+    { id: '1609', marketName: 'StatTrak™ P90 | Wave Breaker (Well-Worn)', price: '59.920', stattrak: true, chance: '0.001708', tickets: 1708, range_from: 37067, range_to: 38775 },
+    { id: '901', marketName: 'Royal Baroque', price: '18.060', chance: '0.497385', tickets: 497385, range_from: 0, range_to: 497385 },
+    { id: '184', marketName: 'Polished Malachite', price: '5.371', chance: '0.500000', tickets: 500000, range_from: 500000, range_to: 1000000 },
+  ],
+};
+
+test('official case with odds: chances from tickets, in percent', () => {
+  const info = caseInfoFromResponse(officialOdds, { slug: 'magnum' });
+  assert.equal(info.custom, false);
+  assert.equal(info.ticketSpace, 1000000);
+  assert.equal(info.opens, 197634721);
+  assert.equal(info.items.length, 4, 'the odds list wins over items (it has the StatTrak entry)');
+  assert.equal(info.items[1].name, 'StatTrak™ P90 | Wave Breaker (Well-Worn)');
+  assert.ok(Math.abs(info.items[0].chance - 0.0907) < 1e-12);
+  assert.equal(info.items[0].tickets, 907);
+  assert.deepEqual(info.items[0].range, [998137, 999044]);
+
+  const o = caseOdds(info);
+  assert.equal(o.hasChances, true);
+  const ev = 189.61 * 0.000907 + 59.92 * 0.001708 + 18.06 * 0.497385 + 5.371 * 0.5;
+  assert.ok(Math.abs(o.ev - ev) < 1e-9);
+  assert.ok(Math.abs(o.profit - (0.000907 + 0.001708)) < 1e-12);
+  assert.ok(Math.abs(o.double - (0.000907 + 0.001708)) < 1e-12);
+  assert.ok(Math.abs(o.halfLoss - 0.5) < 1e-12);
+  assert.equal(o.median, 5.371, 'the cheapest item alone covers half of all opens');
+  assert.equal(o.top.name, 'Twin Turbo');
+  assert.ok(Math.abs(o.top.oneIn - 1 / 0.000907) < 1e-6);
+  assert.equal(o.top.evenOpens, Math.ceil(Math.log(0.5) / Math.log(1 - 0.000907)));
+  assert.ok(Math.abs(o.items[0].oneIn - 1 / 0.000907) < 1e-6);
+});
+
+test('odds without tickets: a fraction chance is read as a fraction', () => {
+  const odds = officialOdds.odds.map(({ tickets, ...r }) => r);
+  const info = caseInfoFromResponse({ case: { ...officialOdds.case, ticket_space: null }, odds }, {});
+  assert.equal(info.ticketSpace, null);
+  assert.ok(Math.abs(info.items[2].chance - 49.7385) < 1e-9);
+  assert.equal(caseOdds(info).hasChances, true);
+});

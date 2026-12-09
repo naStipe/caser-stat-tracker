@@ -270,6 +270,15 @@ test('case watch: the page read gives opens, price and chances; the drop line gi
   assert.deepEqual(snap, { slug: 'case-w', ts: T0, opens: 24001, price: 548.46, items: [{ name: '★ Knife', price: 10144.12, chance: 5 }, { name: 'Negev', price: 28.99, chance: 95 }] });
   assert.deepEqual(hitItems(snap).map((i) => i.name), ['★ Knife']);
   assert.equal(caseSnap({ case: { slug: 'magnum', price: '19' }, items: [] }, 'magnum', T0).opens, null, 'official cases show no opens');
+  // Official cases since December 2026: an odds list (chance as a fraction, tickets of ticket_space) and total_opens.
+  const official = { case: { slug: 'magnum', price: '19.000', total_opens: 197634721, ticket_space: 1000000 },
+    items: [{ marketName: 'P90 | Wave Breaker (Well-Worn)', price: '59.920' }],
+    odds: [{ marketName: 'StatTrak™ P90 | Wave Breaker (Well-Worn)', price: '59.920', chance: '0.250000', tickets: 250000 },
+      { marketName: 'Negev', price: '5.000', chance: '0.750000', tickets: 750000 }] };
+  assert.deepEqual(caseSnap(official, 'magnum', T0), { slug: 'magnum', ts: T0, opens: 197634721, price: 19,
+    items: [{ name: 'StatTrak™ P90 | Wave Breaker (Well-Worn)', price: 59.92, chance: 25 }, { name: 'Negev', price: 5, chance: 75 }] });
+  const noTickets = { ...official, case: { ...official.case, ticket_space: null } };
+  assert.deepEqual(caseSnap(noTickets, 'magnum', T0).items.map((i) => i.chance), [25, 75], 'a fraction chance without tickets');
 
   const site = fakeSite();
   site.feed = { liveDrops: [

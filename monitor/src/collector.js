@@ -351,10 +351,10 @@ export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveF
     watchQueue.push(...watched);
   }
 
-  /** Reads one watched case's page, as the site's case page does: custom first (it has chances), official on 404. */
+  /** Reads one watched case's page, as the site's case page does: official first, custom on 404. Both show chances. */
   async function readWatched(slug) {
     const enc = encodeURIComponent(slug);
-    for (const path of [`/api/game/custom-cases/${enc}`, `/api/game/cases/${enc}`]) {
+    for (const path of [`/api/game/cases/${enc}`, `/api/game/custom-cases/${enc}`]) {
       let body;
       try {
         body = await get(path);
