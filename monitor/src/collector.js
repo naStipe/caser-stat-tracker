@@ -72,9 +72,11 @@ export const DEFAULTS = {
   knownKeepMs: 14 * 24 * HOUR, // forget players neither in the feed nor seen playing for this long
   maxPlayers: 30, // followed at once
   maxQueue: 40, // found players waiting for their first look (oldest dropped first)
-  // Rotation of work after the clocked reads: a quarter each for history and first looks, the rest
-  // for new rows of players who play now.
-  turns: ['look', 'follow', 'hot', 'history', 'look', 'follow', 'revisit', 'history'],
+  // Rotation of work after the clocked reads: a quarter for first looks, a quarter for followed players,
+  // three eighths for revisits (players on the site now first) and one eighth for history. Players who
+  // play now are what the "right now" windows are made of, so they get the history turn that was here
+  // before 1.10.
+  turns: ['look', 'follow', 'hot', 'hot', 'look', 'follow', 'revisit', 'history'],
   pageSize: 50,
   tryPageSize: 100,
   maxPages: 3, // per list per follow or revisit, only while every row on a page is new
