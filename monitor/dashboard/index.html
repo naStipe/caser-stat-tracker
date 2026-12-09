@@ -1507,32 +1507,44 @@ function tablesTab(v) {
 let luckDays = LUCK_DAYS.includes(Number(store.get('pulse.luck.days', 7))) ? Number(store.get('pulse.luck.days', 7)) : 7;
 const luckPeriod = (d) => (d === 0 ? 'time since the monitor started' : d === 1 ? 'day' : `${d} days`);
 let luckKind = ['all', 'upgrade', 'case'].includes(store.get('pulse.luck.kind', 'all')) ? store.get('pulse.luck.kind', 'all') : 'all';
-const luckCache = new Map(); // days -> {at, data} from monitor_luck, reused for 10 minutes
+// Only play from more than 30 minutes after each player was found: their earlier play is picked for being lucky.
+let luckAfter = store.get('pulse.luck.after', '0') === '1';
+const luckCache = new Map(); // `${days}/${after}` -> {at, data} from monitor_luck(_long), reused for 10 minutes
+const luckKey = () => `${luckDays}/${luckAfter ? 1 : 0}`;
 let luckError = null;
 let luckLoading = false;
 async function loadLuck() {
   const days = luckDays;
-  const c = luckCache.get(days);
+  const after = luckAfter;
+  const key = luckKey();
+  const c = luckCache.get(key);
   if (luckLoading || (c && Date.now() - c.at < 10 * 60 * 1000)) return;
   luckLoading = true;
   try {
     const to = Math.floor(Date.now() / (10 * 60000)) * 10 * 60000;
     // Longer periods come from the 6-hour totals, so they start at a 6-hour boundary (0: since the start).
     const data = days && days <= LUCK_RAW_DAYS
-      ? await rpc('monitor_luck', { from_ms: to - days * 24 * HOUR, to_ms: to, min_rows: LUCK_MIN_ROWS })
-      : await rpc('monitor_luck_long', { from_ms: days ? Math.floor((to - days * 24 * HOUR) / (6 * HOUR)) * 6 * HOUR : 0, to_ms: to, min_staked: LUCK_MIN_STAKED });
-    luckCache.set(days, { at: Date.now(), data });
+      ? await rpc('monitor_luck', { from_ms: to - days * 24 * HOUR, to_ms: to, min_rows: LUCK_MIN_ROWS, after_only: after })
+      : await rpc('monitor_luck_long', { from_ms: days ? Math.floor((to - days * 24 * HOUR) / (6 * HOUR)) * 6 * HOUR : 0, to_ms: to, min_staked: LUCK_MIN_STAKED, min_rows: LUCK_MIN_ROWS, after_only: after });
+    luckCache.set(key, { at: Date.now(), from: days ? to - days * 24 * HOUR : 0, data });
     luckError = null;
   } catch (e) {
     luckError = e.message || String(e);
   }
   luckLoading = false;
   if (tab === 'players') renderDashboard();
-  if (luckDays !== days) loadLuck();
+  if (luckKey() !== key) loadLuck();
 }
 function setLuckDays(d) {
   luckDays = LUCK_DAYS.includes(Number(d)) ? Number(d) : 7;
   store.set('pulse.luck.days', String(luckDays));
+  luckError = null;
+  renderDashboard();
+  loadLuck();
+}
+function setLuckAfter(v) {
+  luckAfter = v === '1' || v === 1 || v === true;
+  store.set('pulse.luck.after', luckAfter ? '1' : '0');
   luckError = null;
   renderDashboard();
   loadLuck();
@@ -1625,17 +1637,19 @@ function luckChart(r, width, detail) {
 }
 
 function luckSection(width) {
-  const c = luckCache.get(luckDays);
+  const c = luckCache.get(luckKey());
   if (!luckLoading && !luckError && (!c || Date.now() - c.at >= 10 * 60 * 1000)) setTimeout(loadLuck, 0);
   const head = h('div', { class: 'sec-head' }, h('h2', { text: 'How lucky were players?' }),
     h('div', { class: 'row', style: 'gap:6px 12px' },
       toggle(LUCK_DAYS.map((d) => [d, d === 0 ? 'All' : `${d} d`, d === 0 ? 'Everything since the monitor started' : `Last ${luckPeriod(d)}`]), luckDays, setLuckDays, 'Period', { busy: luckLoading && !c }),
-      toggle([['all', 'All', 'Upgrades and case opens together'], ['upgrade', 'Upgrades', 'Upgrades only'], ['case', 'Cases', 'Case opens only']], luckKind, setLuckKind, 'Count')));
+      toggle([['all', 'All', 'Upgrades and case opens together'], ['upgrade', 'Upgrades', 'Upgrades only'], ['case', 'Cases', 'Case opens only']], luckKind, setLuckKind, 'Count'),
+      toggle([['0', 'All play', 'Every row, except those next to the discovery'], ['1', 'After found', 'Only play from more than 30 minutes after each player was found']], luckAfter ? '1' : '0', setLuckAfter, 'Rows', { busy: luckLoading && !c })));
   if (!c) return [h('section', null, head, h('p', { class: luckError ? 'error' : 'faint', text: luckError ? `Could not load this chart: ${luckError}` : 'Loading…' }))];
   const r = luckReport(c.data, luckKind);
   const t = r.total;
-  // "over the last 7 days", or "since 7 Nov" for everything.
-  const span = luckDays === 0 ? `since ${r.since ? new Date(r.since).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'the start'}` : `over the last ${luckPeriod(luckDays)}`;
+  // "over the last 7 days", or "since 7 Nov" for everything or when the period could not reach back as far.
+  const clipped = r.since != null && r.since - c.from > 12 * HOUR;
+  const span = luckDays === 0 || clipped ? `since ${r.since ? new Date(r.since).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'the start'}` : `over the last ${luckPeriod(luckDays)}`;
   const rowWord = luckKind === 'case' ? 'opens' : luckKind === 'upgrade' ? 'upgrades' : 'rows';
   const kpis = h('div', { class: 'kpis', style: 'margin-bottom:14px' },
     kpi('Players', fmtInt(t.players), r.long ? `${fmtInt(r.few)} more who staked under ${fmtInt(r.minStaked)}` : `${fmtInt(r.few)} more with under ${r.minRows} ${rowWord}`),
@@ -1648,7 +1662,7 @@ function luckSection(width) {
     const who = b ? `players who got back ${binLabel(b)} per 1` : 'all players';
     detailBox.replaceChildren(
       groupBars(`Total staked ${span}, ${who}`, src.sg, t.sg),
-      r.long ? h('p', { class: 'faint small-text', text: 'Biggest single win is not kept for periods over a week: they come from per-player totals, since single rows are deleted after 9 days.' }) : groupBars(`Biggest single win, ${who}`, src.wg, t.wg));
+      r.long ? h('p', { class: 'faint small-text', text: `Biggest single win and row counts are kept only since ${r.detailSince ? new Date(r.detailSince).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'recently'} (single rows are deleted after 9 days), so this period shows the stake split only.` }) : groupBars(`Biggest single win, ${who}`, src.wg, t.wg));
   };
   const chart = luckChart(r, width, detail);
   return [h('section', null, head, kpis, chart,
@@ -1657,7 +1671,8 @@ function luckSection(width) {
       h('span', null, h('i', { style: `background:${COLORS.pos};height:8px` }), 'In profit'),
       h('span', null, h('i', { style: `background:${COLORS.marker};width:2px;height:10px` }), 'Tick: share among all players')),
     detailBox,
-    h('p', { class: 'hint', text: `Each player’s return per 1 ${span}: everything they got back (items won, at the site’s prices) against everything they staked, counting ${luckWhat[luckKind]}. ${r.long ? `Players who staked under ${fmtInt(r.minStaked)} in all are left out (periods over a week come from per-player 6-hour totals, which keep no row count)` : `Players with fewer than ${r.minRows} rows are left out`}, since one open says nothing about luck, and so are the rows next to a player’s discovery (they were found right after a big win). Hover a bar to see whether those players are small or big spenders${r.long ? '' : ' and how big their best single win was'}; the white tick shows the same share among all players, so a bar far from its tick means that group is unusual there. The monitor finds players through the big-win feed, so big spenders are over-represented.` }))];
+    luckAfter ? h('p', { class: 'hint', text: `After found: only play from more than 30 minutes after each player was found${clipped ? ` (which the stored totals know only since ${new Date(r.since).toLocaleDateString([], { month: 'short', day: 'numeric' })}, so the period starts there)` : ''}. Players are found right after a big win, so their play before it was picked for being lucky; play after it is a fair sample, but only covers players the monitor saw playing again, which leans towards regulars.` }) : null,
+    h('p', { class: 'hint', text: `Each player’s return per 1 ${span}: everything they got back (items won, at the site’s prices) against everything they staked, counting ${luckWhat[luckKind]}. ${r.long ? `Players who staked under ${fmtInt(r.minStaked)} in all are left out (row counts are kept only since ${r.detailSince ? new Date(r.detailSince).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'recently'})` : `Players with fewer than ${r.minRows} rows are left out`}, since one open says nothing about luck, and so are the rows next to a player’s discovery (they were found right after a big win). Hover a bar to see whether those players are small or big spenders${r.long ? '' : ' and how big their best single win was'}; the white tick shows the same share among all players, so a bar far from its tick means that group is unusual there. The monitor finds players through the big-win feed, so big spenders are over-represented and, unless “After found” is on, the sample leans lucky.` }))];
 }
 
 function monitorTab(v) {

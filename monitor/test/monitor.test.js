@@ -1512,3 +1512,13 @@ test('luck: an answer from the 6-hour totals has a stake minimum and no biggest 
   assert.equal(r.bins[9].n, 0);
   assert.equal(luckReport({ min_rows: 10, kinds: [] }).long, false);
 });
+
+test('luck: a detailed long answer reads like a raw one, and says where details start and whether it is after-found', () => {
+  const T = 1_764_460_800_000;
+  const r = luckReport({ min_rows: 10, min_staked: null, since: T, detail_since: T, after_only: true, kinds: [{ kind: 'all', players: 1, few: 0, bins: [{ bin: 12, players: 1, n: 30, x: 100, y: 120, up: 1, sg: [0, 1, 0, 0, 0], wg: [0, 1, 0, 0, 0] }] }] });
+  assert.equal(r.long, false, 'with row counts it filters by rows and has biggest wins');
+  assert.equal(r.minRows, 10);
+  assert.equal(r.detailSince, T);
+  assert.equal(r.afterOnly, true);
+  assert.deepEqual(r.total.wg, [0, 1, 0, 0, 0]);
+});

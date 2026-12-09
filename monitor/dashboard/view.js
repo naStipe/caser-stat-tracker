@@ -860,5 +860,5 @@ export function luckReport(data, kind = 'all') {
   }
   // Answers from the 6-hour totals (monitor_luck_long) have no row counts or biggest single returns.
   const long = data?.min_staked != null;
-  return { kind, long, minRows: long ? null : n0(data?.min_rows) || LUCK_MIN_ROWS, minStaked: long ? n0(data.min_staked) : null, since: numOrNull(data?.since), few: n0(k?.few), bins, total, median };
+  return { kind, long, minRows: long ? null : n0(data?.min_rows) || LUCK_MIN_ROWS, minStaked: long ? n0(data.min_staked) : null, since: numOrNull(data?.since), detailSince: numOrNull(data?.detail_since), afterOnly: !!data?.after_only, few: n0(k?.few), bins, total, median };
 }

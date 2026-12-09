@@ -81,9 +81,12 @@ Sections:
 - **how lucky were players?** (Players tab): each player's return per 1 over the last 1, 3, 7 or 30 days or since the start (upgrades,
   cases or both; rows next to a discovery left out) as a histogram. Up to 7 days it comes from the raw rows
   (`monitor_luck`, players with under 10 rows left out); longer periods come from the per-player 6-hour totals
-  (`monitor_luck_long`, players who staked under 1,000 left out, since those totals keep no row count).
-  Hovering a bar shows how those players split by total staked and, up to 7 days, by their biggest single win,
-  next to the same split among all players;
+  (`monitor_luck_long`). Those keep row counts and the biggest single win since 30 November 2026 (see
+  `*_monitor_luck_detail.sql`); a period reaching further back places players who staked 1,000 or more instead
+  and has no biggest-win split. "After found" counts only play from more than 30 minutes after each player's
+  discovery (`monitor_rows.post_found`, set by `monitor_derive()`): players are found right after a big win, so
+  their earlier play leans lucky. Hovering a bar shows how those players split by total staked and by their
+  biggest single win, next to the same split among all players;
 - the monitor's state and its recent events (problems are listed here too);
 - totals for the range (30 minutes to 30 days, opening on the last hour), including the share of players who
   ended up in profit;
