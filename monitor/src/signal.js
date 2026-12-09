@@ -1,5 +1,6 @@
-// Signal alerts: a message when the dashboard's "right now" card would turn green ("Strong link: expect the next
-// 30 minutes above normal") and when it stops, for upgrades and for cases.
+// Signal alerts: a message when the next 30 minutes are expected above normal ("more hits than usual") and when
+// that stops ("back to normal"), for upgrades and for cases. The dashboard card says the same in its "Next 30
+// minutes" line; its green colour is a stricter test of the window alone (z 3 or more).
 //
 // The monitor reads the half-hour totals (monitor_hourly) and the normal rates (monitor_cal) with its secret key,
 // builds the same per-window sums monitor_window_sums_rolled gives the page, and runs the page's own persistence()
@@ -134,31 +135,35 @@ const NAMES = { upgrade: ['Upgrades', 'wins', 'upgrades'], case: ['Cases', 'hits
 const f2 = (v) => (v == null ? '–' : v.toFixed(2));
 const f3 = (v) => (v == null ? '–' : v.toFixed(3));
 const signed = (v) => (v == null ? '–' : `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`);
-const r2 = (v) => (v == null ? '–' : `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}`);
+const int = (v) => Math.round(num(v)).toLocaleString('en-US');
 
-/** The message for a change of state, or null when nothing changed (or the new state is unknown). */
+/**
+ * The message for a change of state, or null when nothing changed (or the new state is unknown).
+ * Kept short: what the window was, what is expected next, whether that has meant more money, and how fresh it is.
+ * The dashboard card colours a window green only at z 3 or more, so it rarely shows what this alert reports.
+ */
 export function message(prev, cur, { clock, openedAt } = {}) {
   if (cur.state === 'unknown' || cur.state === (prev ?? 'closed')) return null;
   const [Name, what, rows] = NAMES[cur.kind];
   const t = clock ?? ((ms) => new Date(ms).toISOString().slice(11, 16));
   const win = `${t(cur.from)}–${t(cur.to)}`;
-  const line = `${what[0].toUpperCase()}${what.slice(1)} ${f2(cur.w.index)}× normal in ${win} (z ${signed(cur.w.z)}, ${cur.w.n} ${rows} from ${cur.w.players} players; without the ${TOP_PLAYERS} luckiest: ${f2(cur.w.rest.index)}×, z ${signed(cur.w.rest.z)}).`;
-  const late = cur.early
-    ? `Early reading, ${cur.ageMin} min after the window ended: about half of its rows are in so far (the rest come in over hours), so this is the first look, not the final one.`
-    : `That window ended ${cur.ageMin} min ago: rows arrive late, so the check always trails.`;
+  const line = `${win}: ${what} ${f2(cur.w.index)}× normal (z ${signed(cur.w.z)}, ${int(cur.w.n)} ${rows}, ${cur.w.players} players; ${f2(cur.w.rest.index)}× without the ${TOP_PLAYERS} luckiest).`;
+  const fresh = cur.early
+    ? `Early read, ${cur.ageMin} min after the window: about half its rows are in, so it can still change.`
+    : `Read ${cur.ageMin} min after the window ended.`;
   if (cur.state === 'open') {
     const m = cur.p.money;
     const money = m?.high?.ci
-      ? `Money: after windows like this the next 30 min returned ${f3(m.high.ratio)} per 1 (range ${f3(m.high.ci[0])}–${f3(m.high.ci[1])}, ${m.high.windows} windows), against ${f3(m.all.ratio)} after any window.${m.better ? '' : ' No clear difference so far.'}`
-      : 'Money: too few such windows yet to say what the next one returned.';
+      ? `Money: ${m.better ? 'better too' : 'not better'}. After such windows players got back ${f3(m.high.ratio)} per 1, against ${f3(m.all.ratio)} after any window.`
+      : 'Money: too few such windows yet to tell.';
     return {
       code: `signal-${cur.kind}-open`,
-      title: `${Name}: green signal`,
-      text: [line, `Over 7 days a window like this was followed by a similar one (correlation ${r2(cur.p.r)}): the next 30 min are expected at z about ${signed(cur.nextZ)}.`, money, late].join('\n'),
+      title: `${Name}: more ${what} than usual`,
+      text: [line, `Next 30 min: likely a bit above normal too (z about ${signed(cur.nextZ)}).`, money, fresh, 'The dashboard marks a window green only at z 3 or more, so it may show this as normal.'].join('\n'),
     };
   }
-  const since = openedAt ? ` Open since ${t(openedAt)}.` : '';
-  return { code: `signal-${cur.kind}-closed`, title: `${Name}: signal over`, text: [line + since, late].join('\n') };
+  const since = openedAt ? ` Started ${t(openedAt)}.` : '';
+  return { code: `signal-${cur.kind}-closed`, title: `${Name}: back to normal`, text: [line + since, fresh].join('\n') };
 }
 
 /** Lag from a sample of rows ({ts, added}): the inputs settledAt() takes. */

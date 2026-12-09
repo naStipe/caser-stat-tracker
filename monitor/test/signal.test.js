@@ -74,15 +74,15 @@ test('signal: messages only on a change, with the money line and the delay', () 
   const cur = evaluate(caseCells(60), [], 'case', settled, settled + 40 * 60000);
   const m = message('closed', cur);
   assert.equal(m.code, 'signal-case-open');
-  assert.equal(m.title, 'Cases: green signal');
+  assert.equal(m.title, 'Cases: more hits than usual');
   assert.match(m.text, /without the 3 luckiest/);
-  assert.match(m.text, /Money: after windows like this the next 30 min returned 0\.950 per 1/);
-  assert.match(m.text, /ended 40 min ago/);
+  assert.match(m.text, /players got back 0\.950 per 1/);
+  assert.match(m.text, /Read 40 min after the window ended/);
   assert.equal(message('open', cur), null);
   const closed = { ...cur, state: 'closed' };
   const c = message('open', closed, { openedAt: start + 58 * SLOT });
-  assert.equal(c.title, 'Cases: signal over');
-  assert.match(c.text, /Open since 05:00/);
+  assert.equal(c.title, 'Cases: back to normal');
+  assert.match(c.text, /Started 05:00/);
   assert.equal(message(undefined, closed), null);
   assert.equal(message('open', { ...cur, state: 'unknown' }), null);
 });
@@ -105,7 +105,7 @@ test('signal: the running check reads once per settled window and sends open, th
   const state = {};
   const s = createSignal({ cloud, notifier: { send: async (code, title) => sent.push(title) }, state, persist: () => {}, event: (e) => events.push(e), now: () => t, kinds: ['case'] });
   await s.tick();
-  assert.deepEqual(sent, ['Cases: green signal']);
+  assert.deepEqual(sent, ['Cases: more hits than usual']);
   assert.equal(state.signal.case.state, 'open');
   assert.equal(state.signal.case.openedAt, start + 59 * SLOT);
   await s.tick(); // same window: nothing new
@@ -114,7 +114,7 @@ test('signal: the running check reads once per settled window and sends open, th
   cells = cells.concat(caseCells(61, { highLast: false }).filter((c) => c.slot === start + 60 * SLOT));
   t += SLOT;
   await s.tick();
-  assert.deepEqual(sent, ['Cases: green signal', 'Cases: signal over']);
+  assert.deepEqual(sent, ['Cases: more hits than usual', 'Cases: back to normal']);
   assert.equal(state.signal.case.state, 'closed');
   assert.equal(events.length, 2);
 });
@@ -130,7 +130,7 @@ test('signal: with earlyMs the newest window is read 20 minutes after it ends, n
   const early = evaluate(cells, [], 'case', end - 2 * 3600000, end + 20 * 60000, end);
   assert.equal(early.early, true);
   assert.equal(early.state, 'open');
-  assert.match(message('closed', early).text, /Early reading, 20 min after the window ended/);
+  assert.match(message('closed', early).text, /Early read, 20 min after the window/);
 
   let t = end + 21 * 60000;
   const sent = [];
@@ -138,5 +138,5 @@ test('signal: with earlyMs the newest window is read 20 minutes after it ends, n
   const s = createSignal({ cloud, notifier: { send: async (code, title, text) => sent.push(text) }, state: {}, persist: () => {}, event: () => {}, now: () => t, kinds: ['case'], earlyMs: 20 * 60000 });
   await s.tick();
   assert.equal(sent.length, 1);
-  assert.match(sent[0], /Early reading, 21 min after/);
+  assert.match(sent[0], /Early read, 21 min after/);
 });

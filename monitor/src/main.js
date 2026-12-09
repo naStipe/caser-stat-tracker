@@ -20,7 +20,7 @@
 //   PULSE_GAP_MS          pause between requests, default 8000 (about 450 an hour), at least 2000
 //   DATA_DIR              state file, default ./data
 //   USER_AGENT            default "pulse-collector/<version> node/<version>"
-//   SIGNAL_ALERTS         which "green signal" alerts to send (signal.js): case,upgrade (default), case, upgrade,
+//   SIGNAL_ALERTS         which "more hits / wins than usual" alerts to send (signal.js): case,upgrade (default), case, upgrade,
 //                         or 0 for none. They need ALERT_URL.
 //   SIGNAL_TZ             time zone for the times in those alerts, e.g. Europe/Helsinki, default UTC
 //   SIGNAL_EARLY_MIN      read each 30-minute window this many minutes after it ends, default 20; 0 waits until
