@@ -1501,3 +1501,14 @@ test('luck: players per bin of return per 1, with totals and the middle player',
   assert.equal(c.median, null);
   assert.equal(luckReport(null).total.players, 0);
 });
+
+test('luck: an answer from the 6-hour totals has a stake minimum and no biggest wins', () => {
+  const r = luckReport({ min_staked: 1000, since: 1_762_516_800_000, kinds: [{ kind: 'all', players: 2, few: 5, bins: [{ bin: 9, players: 2, x: 5000, y: 4600, up: 0, sg: [0, 0, 2, 0, 0] }] }] });
+  assert.equal(r.long, true);
+  assert.equal(r.minStaked, 1000);
+  assert.equal(r.minRows, null);
+  assert.equal(r.since, 1_762_516_800_000);
+  assert.deepEqual(r.total.wg, [0, 0, 0, 0, 0]);
+  assert.equal(r.bins[9].n, 0);
+  assert.equal(luckReport({ min_rows: 10, kinds: [] }).long, false);
+});

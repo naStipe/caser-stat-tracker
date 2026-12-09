@@ -815,10 +815,16 @@ export function feedReport(rows, spec, kinds, settledAtMs, now) {
   return { windows, check };
 }
 
-/** Periods the luck chart offers (raw rows are kept 9 days, so at most a week). */
-export const LUCK_DAYS = [1, 3, 7];
-/** Fewest rows of a kind a player needs in the period to be placed in the luck chart. */
+/**
+ * Periods the luck chart offers, in days (0: everything since the monitor started). Up to a week it reads the raw
+ * rows (kept 9 days, monitor_luck); longer periods read the per-player 6-hour totals (monitor_luck_long).
+ */
+export const LUCK_DAYS = [1, 3, 7, 30, 0];
+export const LUCK_RAW_DAYS = 7;
+/** Fewest rows of a kind a player needs in the period to be placed in the luck chart (raw rows). */
 export const LUCK_MIN_ROWS = 10;
+/** Least a player must have staked in a longer period to be placed (the 6-hour totals have no row count). */
+export const LUCK_MIN_STAKED = 1000;
 /** The luck chart's bins of return per 1: 0.1 wide up to 2, then 2–3, 3–5 and 5 and up (as monitor_luck numbers them). */
 export const LUCK_BINS = [
   ...Array.from({ length: 20 }, (_, i) => ({ lo: i / 10, hi: (i + 1) / 10 })),
@@ -852,5 +858,7 @@ export function luckReport(data, kind = 'all') {
     seen += bins[i].players;
     if (seen * 2 >= total.players) { median = bins[i]; break; }
   }
-  return { kind, minRows: n0(data?.min_rows) || LUCK_MIN_ROWS, few: n0(k?.few), bins, total, median };
+  // Answers from the 6-hour totals (monitor_luck_long) have no row counts or biggest single returns.
+  const long = data?.min_staked != null;
+  return { kind, long, minRows: long ? null : n0(data?.min_rows) || LUCK_MIN_ROWS, minStaked: long ? n0(data.min_staked) : null, since: numOrNull(data?.since), few: n0(k?.few), bins, total, median };
 }
