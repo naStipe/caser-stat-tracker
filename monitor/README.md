@@ -211,8 +211,8 @@ reading after it jumps.
 
 ## How it samples
 
-One request every 8 seconds by default (`PULSE_GAP_MS`), about 450 an hour; the server runs at 3 seconds, about
-1,200 an hour. Each turn does the most urgent thing that is due:
+One request every 8 seconds by default (`PULSE_GAP_MS`), about 450 an hour; the server runs at 2 seconds, about
+1,800 an hour. Each turn does the most urgent thing that is due:
 
 1. On a clock: `GET /api/game/cases` every 6 hours (case prices), `GET /api/live-drops` every 30 to 90 s (finds
    active players; the feed shows big wins, so the sample leans towards big spenders), `GET /api/statistics` every
@@ -231,7 +231,7 @@ One request every 8 seconds by default (`PULSE_GAP_MS`), about 450 an hour; the 
      (`/api/game/upgrade/public-history/{id}`, `/api/users/{id}/inventory/history`). The feed wins that found
      them are left out, or every player would start with a big win.
    - 2 × **follow**: one of the two lists of a followed player about every 90 s, for 2 hours after they were found.
-   - 2 × **revisit a player playing now**, 1 × **any revisit that is due**: every player the feed has shown is
+   - 3 × **revisit a player playing now**, 1 × **any revisit that is due**: every player the feed has shown is
      remembered (up to 8,000, about everyone who played in the last week, for 14 days after they were last seen;
      over the cap, players never seen playing go first, then those who played longest ago; up to 1.10 the cap was
      20,000, and 15,800 overdue checks of players gone for days held back those who play now) and checked again for new rows: every 10
@@ -243,15 +243,19 @@ One request every 8 seconds by default (`PULSE_GAP_MS`), about 450 an hour; the 
      first, so the backlog delays every tier alike. The dashboard shows how many known players are playing now.
      A player who is not playing now is checked through their counters first (`/api/users/{id}/stats`:
      `upgradesMade`, `casesOpened`): one request for both lists, and a list is read only when its counter moved.
-     The first counter check of a player only records the counters. If a list later shows rows from before a
+     So is a player who counts as playing now but whose last row is over 10 minutes old (their last check found
+     nothing new, so they have probably stopped); a player with a fresher row has both lists read at once.
+     The first counter check of a player only records the counters (for a player who may be playing now, both
+     lists are read as well). If a list later shows rows from before a
      check that said "no new play", the counters lag: the monitor reports it (`counters` event, `counterMisses`
      in the status), and `COUNTER_CHECKS=0` turns the counter checks off.
-   - 1 × **history**: older pages of each known player's lists, back 7 days (`HISTORY_DAYS`), at most 10 pages
-     each (`HISTORY_PAGES`). This is what fills the time before the monitor ran. Up to 1.9 history had 2 turns
-     and players playing now 1; with one request every 8 s that left about 75 checks an hour for players on
-     the site, while 30 or more of them each need one every 10 minutes (about 200 an hour), so most of
-     "right now" was read late. The server now runs with `PULSE_GAP_MS=3000`, so history gets more
-     requests an hour than before. Where each player's history
+   - **history**, only on a turn where none of the above has work: older pages of each known player's lists,
+     back 7 days (`HISTORY_DAYS`), at most 10 pages each (`HISTORY_PAGES`). This is what fills the time before
+     the monitor ran; the "right now" numbers do not need it. Up to 1.9 history had 2 of the 8 turns and players
+     playing now 1; with one request every 8 s that left about 75 checks an hour for players on the site, while
+     30 to 140 of them each need one every 10 minutes, so a window kept changing for about 2 hours after it
+     ended. 1.10 and 1.11 gave history 1 turn; 1.12 gives it only turns nobody else wants, so older days fill in
+     slowly while many players are on the site. Where each player's history
      stands is saved with the monitor's state, so a restart carries on instead of losing it.
 
 Before 1.4 history came last, after following, and following 30 players took every free turn, so older pages

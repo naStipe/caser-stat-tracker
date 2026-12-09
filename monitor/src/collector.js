@@ -25,7 +25,10 @@
 //            (/api/users/{id}/stats: upgradesMade, casesOpened), one request for both lists; a list is
 //            read only when its counter moved. The first counter check of a player only sets the base.
 //   history  older pages of a known player's lists, back to `historyMs` (7 days), at most `deepPages`
-//            each. Where each player's history stands is kept across restarts.
+//            each, only on a turn where no kind in the rotation has work: it fills in older days, which
+//            the "right now" numbers do not need. Where each player's history stands is kept across restarts.
+// A player who counts as playing now but whose last check found nothing new (they have probably stopped)
+// is checked through their counters too, so each such check costs one request instead of two.
 // HTTP 429 pauses everything for 5 minutes, doubling up to 30. HTTP 401 (login refused) and 403 (blocked)
 // stop the collector. Other errors are retried; a run of them is reported.
 //
@@ -80,11 +83,11 @@ export const DEFAULTS = {
   knownKeepMs: 14 * 24 * HOUR, // forget players neither in the feed nor seen playing for this long
   maxPlayers: 30, // followed at once
   maxQueue: 40, // found players waiting for their first look (oldest dropped first)
-  // Rotation of work after the clocked reads: a quarter for first looks, a quarter for followed players,
-  // three eighths for revisits (players on the site now first) and one eighth for history. Players who
-  // play now are what the "right now" windows are made of, so they get the history turn that was here
-  // before 1.10.
-  turns: ['look', 'follow', 'hot', 'hot', 'look', 'follow', 'revisit', 'history'],
+  // Rotation of work after the clocked reads: a quarter for first looks, a quarter for followed players and
+  // half for revisits (players on the site now first). Players who play now are what the "right now"
+  // windows are made of; history, which had 2 of these turns up to 1.9 and 1 in 1.10 and 1.11, now gets
+  // only turns where none of these has work.
+  turns: ['look', 'follow', 'hot', 'hot', 'look', 'follow', 'revisit', 'hot'],
   pageSize: 50,
   tryPageSize: 100,
   maxPages: 3, // per list per follow or revisit, only while every row on a page is new
@@ -592,7 +595,7 @@ export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveF
    * Which lists of a player have new play by their counters: [] for none, null when the counters
    * cannot tell (then both lists are read). The first check of a player only sets the base.
    */
-  async function checkCounters(id, k) {
+  async function checkCounters(id, k, needBase = false) {
     const t = now();
     let body;
     try {
@@ -610,7 +613,8 @@ export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveF
     }
     const prev = k.ctr;
     k.ctr = ctr;
-    if (!prev) return [];
+    // Without a base the counters cannot tell; for a player who may be playing now, read the lists.
+    if (!prev) return needBase ? null : [];
     const moved = STREAMS.filter((s) => ctr[s] !== prev[s]);
     for (const s of STREAMS) if (!moved.includes(s)) k.quiet[s] = { at: t, after: k.newest[s] };
     return moved;
@@ -625,8 +629,11 @@ export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveF
     const t = now();
     k.revisited = t;
     let streams = STREAMS;
-    if (!pick.hot && !countersOff) {
-      streams = (await checkCounters(id, k)) ?? STREAMS;
+    // A player playing now is read at once, unless their last check found nothing new: then they have
+    // probably stopped, and one counter request says whether either list moved.
+    const stopped = pick.hot && t - lastPlayed(k) > opt.revisitHotMs;
+    if ((!pick.hot || stopped) && !countersOff) {
+      streams = (await checkCounters(id, k, pick.hot)) ?? STREAMS;
       if (!streams.length) return true;
       await doSleep(opt.gapMs);
     }
@@ -739,6 +746,7 @@ export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveF
     const n = opt.turns.length;
     const start = turn++ % n;
     for (let i = 0; i < n; i++) if (await work(opt.turns[(start + i) % n])) return;
+    await work('history');
   }
 
   async function loop() {

@@ -1352,26 +1352,55 @@ test('collector: probes profile field names once, and a refused profile does not
   assert.deepEqual(fieldNames({ a: 1, b: { c: 2 }, d: [1] }), ['a', 'b.c', 'd']);
 });
 
-test('collector: history keeps its share while followed players always have work, and resumes after a restart', async () => {
+test('collector: history waits while other work has turns, then reads, and resumes after a restart', async () => {
   const site = pagedSite({ upgrades: 600, cases: 3 });
   site.feed = { liveDrops: Array.from({ length: 12 }, (_, i) => ({ user: { id: `p${i}` }, item: { marketName: 'W' } })) };
-  const deepCalls = () => site.calls.filter((p) => p.includes('public-history') && !/offset=0\b/.test(p));
-  const options = { profileEveryMs: 1, revisitHotMs: 1 };
-  const first = run(site, { budget: 80, options, initial: { profileProbed: true } });
-  await first.done;
+  const deepCalls = () => site.calls.filter((p) => p.includes('public-history') && !/offset=0/.test(p));
+  // Followed players always have work: history gets no turn.
+  const busy = run(site, { budget: 60, options: { profileEveryMs: 1 }, initial: { profileProbed: true } });
+  await busy.done;
+  const histPages = (s) => s.known.reduce((n, k) => n + (k.hist.upgrade?.pages ?? 0) + (k.hist.case?.pages ?? 0), 0);
+  assert.equal(histPages(busy.c.exportState()), 0, 'no history pages while follows are busy');
+  site.calls.length = 0;
+  // After a restart nobody is followed and nobody is due: history reads.
+  site.feed = { liveDrops: [] };
+  const quiet = run(site, { budget: 30, initial: JSON.parse(JSON.stringify(busy.c.exportState())) });
+  await quiet.done;
   const n = deepCalls().length;
-  assert.ok(n >= 10, `history pages read while follows are busy (${n})`);
-  const state = first.c.exportState();
+  assert.ok(n >= 10, `history pages read once nothing else waits (${n})`);
+  const state = quiet.c.exportState();
   const p0 = state.known.find((k) => k.hist.upgrade && k.hist.upgrade.offset >= 100);
   assert.ok(p0, 'progress is saved');
   // A restart picks up where it stopped instead of starting over or forgetting.
   site.calls.length = 0;
-  site.feed = { liveDrops: [] };
-  const second = run(site, { budget: 20, options, initial: JSON.parse(JSON.stringify(state)) });
+  const second = run(site, { budget: 20, initial: JSON.parse(JSON.stringify(state)) });
   await second.done;
   const resumed = deepCalls().find((p) => p.includes(`/${p0.id}?`));
   assert.ok(resumed, 'its history is read again after the restart');
   assert.equal(Number(new URLSearchParams(resumed.split('?')[1]).get('offset')), p0.hist.upgrade.offset);
+});
+
+test('collector: a player playing now whose last check found nothing is checked through counters', async () => {
+  const site = pagedSite({ upgrades: 3 });
+  site.feed = { liveDrops: [] };
+  const M = 60000;
+  const ctr = { upgrade: 3, case: 0 };
+  const initial = {
+    profileProbed: true,
+    rescanKey: 'custom-cases-2026-11-16',
+    known: [
+      // Last row 20 min ago, checked 15 min ago: probably stopped. Counters unchanged: one request.
+      { id: 'stopped', seen: T0 - 3600e3, revisited: T0 - 15 * M, newest: { upgrade: T0 - 20 * M, case: 0 }, hist: { upgrade: null, case: null }, ctr },
+      // Last row 5 min ago: read at once, no counter request.
+      { id: 'playing', seen: T0 - 3600e3, revisited: T0 - 11 * M, newest: { upgrade: T0 - 5 * M, case: 0 }, hist: { upgrade: null, case: null }, ctr },
+    ],
+  };
+  const { done } = run(site, { budget: 8, initial });
+  await done;
+  const of = (id) => site.calls.filter((p) => p.includes(`/${id}/`) || p.includes(`/${id}?`));
+  assert.deepEqual(of('stopped'), ['/api/users/stopped/stats']);
+  assert.ok(!of('playing').some((p) => p.endsWith('/stats')), 'no counter check for a player with a fresh row');
+  assert.ok(of('playing').some((p) => p.includes('public-history/playing')));
 });
 
 test('collector: a state saved before 1.4 reads recent players history again', async () => {
