@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CasePrices, upgradeRows, caseRows, feedDrops, feedTier, feedItems, feedSample, volumeSample, hashUser } from '../src/parse.js';
 import { aggregate, ratioOf, compareRatios, combine, volumeRates, pulseSummary, pulseWindows, indexOf, compareIndex, HOUR } from '../dashboard/stats.js';
-import { rangeSpec, onlineSeries, buildReport, monitorHealth, compareSpec, windowsFor, pickWindow, settledAt, againstNormal, persistence, situation, dailyPattern, sumsToSeries, sharedShift, depositCheck, STEP, DEFAULT_LAG, tailCounts, arrivalShare, windowPlayers, clusterIndex, MIN_WINDOW_PLAYERS } from '../dashboard/view.js';
+import { rangeSpec, onlineSeries, buildReport, monitorHealth, compareSpec, windowsFor, pickWindow, settledAt, againstNormal, persistence, situation, dailyPattern, sumsToSeries, sharedShift, depositCheck, STEP, DEFAULT_LAG, tailCounts, arrivalShare, windowPlayers, clusterIndex, MIN_WINDOW_PLAYERS, luckReport, LUCK_BINS } from '../dashboard/view.js';
 import { createCollector, HttpError, fieldNames } from '../src/collector.js';
 import { createSite, jwtExpiry } from '../src/site.js';
 import { createCloud } from '../src/cloud.js';
@@ -1476,4 +1476,28 @@ test('players: a window made by a few players is greyed out and a lopsided one g
   const e = clusterIndex({ n: 300, obs: 102, exp: 105, v: 70, index: 102 / 105, se: Math.sqrt(70) / 105, ci: [0.8, 1.1] }, windowPlayers(even, 'case', T, T + 300000));
   assert.equal(e.se, Math.sqrt(70) / 105);
   assert.equal(MIN_WINDOW_PLAYERS, 5);
+});
+
+test('luck: players per bin of return per 1, with totals and the middle player', () => {
+  const data = { min_rows: 10, kinds: [
+    { kind: 'all', players: 6, few: 4, bins: [
+      { bin: 0, players: '3', n: 90, x: 3000, y: 100, up: 0, sg: [1, 2, 0, 0, 0], wg: [3, 0, 0, 0, 0] },
+      { bin: 9, players: 2, n: 40, x: 2000, y: 1900, up: 0, sg: [0, 1, 1, 0, 0], wg: [0, 2, 0, 0, 0] },
+      { bin: 22, players: 1, n: 12, x: 500, y: 9000, up: 1, sg: [0, 1, 0, 0, 0], wg: [0, 0, 1, 0, 0] },
+    ] },
+    { kind: 'case', players: 0, few: 1, bins: [] },
+  ] };
+  const r = luckReport(data, 'all');
+  assert.equal(r.bins.length, LUCK_BINS.length);
+  assert.equal(r.bins[0].players, 3, 'numbers sent as strings are read');
+  assert.equal(r.bins[5].players, 0, 'empty bins are kept');
+  assert.deepEqual([r.bins[22].lo, r.bins[22].hi], [5, null]);
+  assert.deepEqual([r.total.players, r.total.x, r.total.y, r.total.up, r.few], [6, 5500, 11000, 1, 4]);
+  assert.deepEqual(r.total.sg, [1, 4, 1, 0, 0]);
+  assert.deepEqual(r.total.wg, [3, 2, 1, 0, 0]);
+  assert.equal(r.median.bin, 0, 'the 3rd of 6 players sits in the first bin');
+  const c = luckReport(data, 'case');
+  assert.equal(c.total.players, 0);
+  assert.equal(c.median, null);
+  assert.equal(luckReport(null).total.players, 0);
 });

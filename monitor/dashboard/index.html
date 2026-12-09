@@ -119,6 +119,12 @@
   .legend .legend-item i { height: 3px; border-radius: 2px; }
   .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 12px; }
   .split h3 { font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 0 0 4px; }
+  .gbar { display: grid; grid-template-columns: 92px 1fr 42px; align-items: center; gap: 10px; font-size: 12.5px; padding: 3px 0; }
+  .gbar .gl { color: var(--muted); }
+  .gbar .gt { position: relative; height: 8px; background: var(--line); border-radius: 2px; }
+  .gbar .gt i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); border-radius: 2px; transition: width 140ms ease-out; }
+  .gbar .gt b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); transition: left 140ms ease-out; }
+  .gbar .gv { text-align: right; }
   .table-wrap { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; font-size: 13px; }
   th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
@@ -161,7 +167,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
 import { CASE_RANGES, caseSlugFrom, caseSpec, caseReport, watchReport, playerIdFrom } from './case.js';
-import { RANGES, KINDS, windowsFor, pickWindow, rangeSpec, compareSpec, buildReport, monitorHealth, fmtGB, onlineSeries, STALL_STEPS, CHANCE_GROUPS, BANDS, PHASES, situation, PREDICT_WINDOWS, SHARED_WINDOWS, SHARED_DAYS, sharedShift, depositCheck, DEPOSIT_MIN_SEEN, FEED_TIERS, FEED_MIN_SEEN, WINDOWS, feedReport, arrivalShare, ARRIVAL_MIN_WINDOWS, MIN_WINDOW_PLAYERS } from './view.js';
+import { RANGES, KINDS, windowsFor, pickWindow, rangeSpec, compareSpec, buildReport, monitorHealth, fmtGB, onlineSeries, STALL_STEPS, CHANCE_GROUPS, BANDS, PHASES, situation, PREDICT_WINDOWS, SHARED_WINDOWS, SHARED_DAYS, sharedShift, depositCheck, DEPOSIT_MIN_SEEN, FEED_TIERS, FEED_MIN_SEEN, WINDOWS, feedReport, arrivalShare, ARRIVAL_MIN_WINDOWS, MIN_WINDOW_PLAYERS, LUCK_DAYS, LUCK_MIN_ROWS, LUCK_GROUPS, luckReport } from './view.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const root = document.getElementById('root');
@@ -1061,6 +1067,7 @@ const TABS = [
   ['time', 'Over time', 'The picked range window by window, site activity and the weekday heat map'],
   ['tables', 'Tables', 'Session phase, shown chance, cases and stake size, sortable'],
   ['feed', 'Drop line', 'Colours of the live drop line and whether they go with results'],
+  ['players', 'Players', 'How lucky players were, and whether the lucky ones are small or big spenders'],
   ['monitor', 'Monitor', 'Whether the monitor is running, recent events and how the sample is taken'],
 ];
 const RANGE_TABS = new Set(['time', 'tables', 'feed']);
@@ -1496,6 +1503,157 @@ function tablesTab(v) {
   return out;
 }
 
+/** Players' luck: how many players got back what share of their stake, and who sits in each bar. */
+let luckDays = LUCK_DAYS.includes(Number(store.get('pulse.luck.days', 7))) ? Number(store.get('pulse.luck.days', 7)) : 7;
+let luckKind = ['all', 'upgrade', 'case'].includes(store.get('pulse.luck.kind', 'all')) ? store.get('pulse.luck.kind', 'all') : 'all';
+const luckCache = new Map(); // days -> {at, data} from monitor_luck, reused for 10 minutes
+let luckError = null;
+let luckLoading = false;
+async function loadLuck() {
+  const days = luckDays;
+  const c = luckCache.get(days);
+  if (luckLoading || (c && Date.now() - c.at < 10 * 60 * 1000)) return;
+  luckLoading = true;
+  try {
+    const to = Math.floor(Date.now() / (10 * 60000)) * 10 * 60000;
+    const data = await rpc('monitor_luck', { from_ms: to - days * 24 * HOUR, to_ms: to, min_rows: LUCK_MIN_ROWS });
+    luckCache.set(days, { at: Date.now(), data });
+    luckError = null;
+  } catch (e) {
+    luckError = e.message || String(e);
+  }
+  luckLoading = false;
+  if (tab === 'players') renderDashboard();
+  if (luckDays !== days) loadLuck();
+}
+function setLuckDays(d) {
+  luckDays = LUCK_DAYS.includes(Number(d)) ? Number(d) : 7;
+  store.set('pulse.luck.days', String(luckDays));
+  luckError = null;
+  renderDashboard();
+  loadLuck();
+}
+function setLuckKind(k) {
+  luckKind = ['all', 'upgrade', 'case'].includes(k) ? k : 'all';
+  store.set('pulse.luck.kind', luckKind);
+  renderDashboard();
+}
+
+const binLabel = (b) => (b.hi == null ? `${fmt(b.lo)} and up` : b.lo >= 2 ? `${fmt(b.lo)}–${fmt(b.hi)}` : `${fmt(b.lo, 1)}–${fmt(b.hi, 1)}`);
+const luckWhat = { all: 'upgrades and case opens together', upgrade: 'upgrades', case: 'case opens' };
+
+/** One group split as bars: the share of the picked players in each group, with a tick at the share among all players. */
+function groupBars(title, counts, all) {
+  const n = counts.reduce((a, b) => a + b, 0);
+  const na = all.reduce((a, b) => a + b, 0);
+  return h('div', { class: 'gbars' }, h('h3', { text: title }),
+    LUCK_GROUPS.map((label, i) => {
+      const share = n ? counts[i] / n : 0;
+      const base = na ? all[i] / na : 0;
+      return h('div', { class: 'gbar', title: `${fmtInt(counts[i])} of ${fmtInt(n)} players (${pct(share, 0)}); among all players ${pct(base, 0)}` },
+        h('span', { class: 'gl', text: label }),
+        h('span', { class: 'gt' }, h('i', { style: `width:${(share * 100).toFixed(1)}%` }), na && n !== na ? h('b', { style: `left:${(base * 100).toFixed(1)}%` }) : null),
+        h('span', { class: 'gv num', text: n ? pct(share, 0) : DASH }));
+    }));
+}
+
+function luckChart(r, width, detail) {
+  const W = Math.max(280, Math.floor(width));
+  const H = 230, padL = 44, padR = 10, padT = 10, padB = 34;
+  const iw = W - padL - padR, ih = H - padT - padB;
+  const tailGap = 10;
+  const slot = (iw - tailGap) / r.bins.length;
+  const bx = (i) => padL + i * slot + (i >= 20 ? tailGap : 0);
+  const max = Math.max(1, ...r.bins.map((b) => b.players));
+  const { hi, ticks } = niceTicks(0, max, 4);
+  const y = (v) => padT + ih - (v / (hi || 1)) * ih;
+  const svg = s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Players by return per 1 over the last ${luckDays === 1 ? 'day' : `${luckDays} days`}.` });
+  for (const v of ticks) {
+    const yy = Math.round(y(v)) + 0.5;
+    svg.append(s('line', { x1: padL, x2: W - padR, y1: yy, y2: yy, stroke: COLORS.grid }), s('text', { x: padL - 6, y: yy + 3.5, 'text-anchor': 'end', text: fmtInt(v) }));
+  }
+  const bars = r.bins.map((b, i) => {
+    const x = bx(i) + 1, w = Math.max(1, slot - 2);
+    const top = y(b.players);
+    const rect = s('rect', { x, y: top, width: w, height: Math.max(0, padT + ih - top), rx: 1.5, fill: b.lo >= 1 ? COLORS.pos : COLORS.line, 'fill-opacity': 0.75 });
+    svg.append(rect);
+    return rect;
+  });
+  // Break-even: getting back exactly what was staked.
+  const xe = Math.round(bx(10)) + 0.5;
+  svg.append(s('line', { x1: xe, x2: xe, y1: padT, y2: padT + ih, stroke: COLORS.diag, 'stroke-width': 1.25, 'stroke-dasharray': '5 4' }));
+  if (xe + 70 < W) svg.append(s('text', { x: xe + 4, y: padT + 11, text: 'break even' }));
+  // Axis: the bin edges up to 2, then each tail bin's own label.
+  for (const v of [0, 0.5, 1, 1.5, 2]) svg.append(s('text', { x: padL + v * 10 * slot, y: padT + ih + 14, 'text-anchor': v === 0 ? 'start' : 'middle', text: fmt(v, v % 1 ? 1 : 0) }));
+  for (let i = 20; i < r.bins.length; i++) svg.append(s('text', { x: bx(i) + slot / 2, y: padT + ih + 14, 'text-anchor': 'middle', text: i === 22 ? '5+' : i === 21 ? '3–5' : '2–3' }));
+  svg.append(s('text', { x: padL + iw / 2, y: H - 4, 'text-anchor': 'middle', text: 'return per 1 staked' }));
+
+  const readout = h('div', { class: 'readout' });
+  const idle = () => {
+    bars.forEach((b) => b.setAttribute('fill-opacity', 0.75));
+    readout.replaceChildren(h('span', { class: 'faint', text: r.total.players ? 'Each bar is the players who got back that much per 1 they staked. Hover or tap a bar to see who they are.' : 'No player with enough rows in this period yet.' }));
+    detail(null);
+  };
+  const pick = (i) => {
+    const b = r.bins[i];
+    bars.forEach((el, j) => el.setAttribute('fill-opacity', j === i ? 1 : 0.35));
+    const share = r.total.players ? b.players / r.total.players : 0;
+    readout.replaceChildren(
+      h('span', { class: 'num', text: `Got back ${binLabel(b)} per 1: ${fmtInt(b.players)} players (${pct(share, 0)})` }),
+      b.players ? h('span', { class: 'faint num', text: ` · staked ${fmtInt(b.x)} in all, got back ${fmtInt(b.y)} (${b.y >= b.x ? '+' : ''}${fmtInt(b.y - b.x)}) · ${fmtInt(b.n)} ${luckKind === 'case' ? 'opens' : luckKind === 'upgrade' ? 'upgrades' : 'rows'}` }) : null);
+    detail(b);
+  };
+  const hit = s('rect', { x: padL, y: padT, width: iw, height: ih + 20, fill: 'transparent' });
+  svg.append(hit);
+  let cur = -1;
+  const move = (e) => {
+    const box = svg.getBoundingClientRect();
+    const px = ((e.clientX - box.left) / (box.width || 1)) * W;
+    let i = 0;
+    for (let j = 0; j < r.bins.length; j++) if (px >= bx(j)) i = j;
+    if (i !== cur) { cur = i; pick(i); }
+  };
+  hit.addEventListener('pointermove', move);
+  hit.addEventListener('pointerdown', move);
+  hit.addEventListener('pointerleave', () => { cur = -1; idle(); });
+  idle();
+  return h('div', null, readout, h('div', { class: 'chart' }, svg));
+}
+
+function luckSection(width) {
+  const c = luckCache.get(luckDays);
+  if (!luckLoading && !luckError && (!c || Date.now() - c.at >= 10 * 60 * 1000)) setTimeout(loadLuck, 0);
+  const head = h('div', { class: 'sec-head' }, h('h2', { text: 'How lucky were players?' }),
+    h('div', { class: 'row', style: 'gap:6px 12px' },
+      toggle(LUCK_DAYS.map((d) => [d, d === 1 ? '1 d' : `${d} d`, `Last ${d === 1 ? 'day' : `${d} days`}`]), luckDays, setLuckDays, 'Period', { busy: luckLoading && !c }),
+      toggle([['all', 'All', 'Upgrades and case opens together'], ['upgrade', 'Upgrades', 'Upgrades only'], ['case', 'Cases', 'Case opens only']], luckKind, setLuckKind, 'Count')));
+  if (!c) return [h('section', null, head, h('p', { class: luckError ? 'error' : 'faint', text: luckError ? `Could not load this chart: ${luckError}` : 'Loading…' }))];
+  const r = luckReport(c.data, luckKind);
+  const t = r.total;
+  const period = luckDays === 1 ? 'day' : `${luckDays} days`;
+  const kpis = h('div', { class: 'kpis', style: 'margin-bottom:14px' },
+    kpi('Players', fmtInt(t.players), `${fmtInt(r.few)} more with under ${r.minRows} ${luckKind === 'case' ? 'opens' : luckKind === 'upgrade' ? 'upgrades' : 'rows'}`),
+    kpi('In profit', t.players ? pct(t.up / t.players, 0) : DASH, `${fmtInt(t.up)} got back more than they staked`),
+    kpi('Typical player', r.median ? binLabel(r.median) : DASH, 'return per 1 of the middle player'),
+    kpi('All together', t.x ? fmt3(t.y / t.x) : DASH, `${fmtInt(t.y)} back on ${fmtInt(t.x)} staked`, t.x ? sign(t.y / t.x - 1) : null));
+  const detailBox = h('div', { class: 'split' });
+  const detail = (b) => {
+    const src = b ?? t;
+    const who = b ? `players who got back ${binLabel(b)} per 1` : 'all players';
+    detailBox.replaceChildren(
+      groupBars(`Total staked in the ${period}, ${who}`, src.sg, t.sg),
+      groupBars(`Biggest single win, ${who}`, src.wg, t.wg));
+  };
+  const chart = luckChart(r, width, detail);
+  return [h('section', null, head, kpis, chart,
+    h('div', { class: 'legend', style: 'margin-top:10px' },
+      h('span', null, h('i', { style: `background:${COLORS.line};height:8px` }), 'Lost money'),
+      h('span', null, h('i', { style: `background:${COLORS.pos};height:8px` }), 'In profit'),
+      h('span', null, h('i', { style: `background:${COLORS.marker};width:2px;height:10px` }), 'Tick: share among all players')),
+    detailBox,
+    h('p', { class: 'hint', text: `Each player’s return per 1 over the last ${period}: everything they got back (items won, at the site’s prices) against everything they staked, counting ${luckWhat[luckKind]}. Players with fewer than ${r.minRows} rows are left out, since one open says nothing about luck, and so are the rows next to a player’s discovery (they were found right after a big win). Hover a bar to see whether those players are small or big spenders and how big their best single win was; the white tick shows the same share among all players, so a bar far from its tick means that group is unusual there. The monitor finds players through the big-win feed, so big spenders are over-represented.` }))];
+}
+
 function monitorTab(v) {
   return [problemsSection(),
     h('section', null, h('h2', { text: 'How the sample is taken' }),
@@ -1519,6 +1677,7 @@ function renderDashboard() {
   const page = tab === 'time' ? timeTab(v, width)
     : tab === 'tables' ? tablesTab(v)
     : tab === 'feed' ? [feedSection({ v, width })]
+    : tab === 'players' ? luckSection(width)
     : tab === 'monitor' ? monitorTab(v)
     : nowTab(v, width);
   // Keep the page where it is on the minute refresh: only a new tab or a newly picked view fades in. A view that

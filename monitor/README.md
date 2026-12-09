@@ -78,6 +78,10 @@ Sections:
   completed deposit, top-ups made while playing included;
 - **does the pattern hold day by day?**: low chances in the first 5 minutes of a session and high chances at any
   time, against the shown chance, per day;
+- **how lucky were players?** (Players tab): each player's return per 1 over the last 1, 3 or 7 days (upgrades,
+  cases or both; players with under 10 rows and rows next to a discovery left out) as a histogram, from
+  `monitor_luck` (see `supabase/migrations/*_monitor_luck.sql`). Hovering a bar shows how those players split by
+  total staked and by their biggest single win, next to the same split among all players;
 - the monitor's state and its recent events (problems are listed here too);
 - totals for the range (30 minutes to 30 days, opening on the last hour), including the share of players who
   ended up in profit;

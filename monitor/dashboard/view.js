@@ -814,3 +814,43 @@ export function feedReport(rows, spec, kinds, settledAtMs, now) {
   }
   return { windows, check };
 }
+
+/** Periods the luck chart offers (raw rows are kept 9 days, so at most a week). */
+export const LUCK_DAYS = [1, 3, 7];
+/** Fewest rows of a kind a player needs in the period to be placed in the luck chart. */
+export const LUCK_MIN_ROWS = 10;
+/** The luck chart's bins of return per 1: 0.1 wide up to 2, then 2–3, 3–5 and 5 and up (as monitor_luck numbers them). */
+export const LUCK_BINS = [
+  ...Array.from({ length: 20 }, (_, i) => ({ lo: i / 10, hi: (i + 1) / 10 })),
+  { lo: 2, hi: 3 }, { lo: 3, hi: 5 }, { lo: 5, hi: null },
+];
+/** Groups for a player's total staked and biggest single return, as monitor_luck counts them. */
+export const LUCK_GROUPS = ['under 100', '100–1k', '1k–10k', '10k–100k', '100k and up'];
+
+/**
+ * monitor_luck answer -> for one kind ('all', 'upgrade' or 'case'): one entry per bin (empty bins included),
+ * with the players in it, their total staked and returned, how many ended up in profit, and how they split by
+ * total staked (sg) and biggest single return (wg); plus totals over all binned players and the median bin.
+ */
+export function luckReport(data, kind = 'all') {
+  const k = (data?.kinds ?? []).find((x) => x?.kind === kind);
+  const by = new Map((k?.bins ?? []).map((b) => [n0(b.bin), b]));
+  const groups = (a) => LUCK_GROUPS.map((_, i) => n0(a?.[i]));
+  const bins = LUCK_BINS.map((r, i) => {
+    const b = by.get(i);
+    return { bin: i, lo: r.lo, hi: r.hi, players: n0(b?.players), n: n0(b?.n), x: n0(b?.x), y: n0(b?.y), up: n0(b?.up), sg: groups(b?.sg), wg: groups(b?.wg) };
+  });
+  const total = { players: 0, n: 0, x: 0, y: 0, up: 0, sg: LUCK_GROUPS.map(() => 0), wg: LUCK_GROUPS.map(() => 0) };
+  for (const b of bins) {
+    for (const f of ['players', 'n', 'x', 'y', 'up']) total[f] += b[f];
+    b.sg.forEach((v, i) => { total.sg[i] += v; });
+    b.wg.forEach((v, i) => { total.wg[i] += v; });
+  }
+  // The bin that holds the middle player.
+  let median = null;
+  for (let i = 0, seen = 0; i < bins.length && total.players; i++) {
+    seen += bins[i].players;
+    if (seen * 2 >= total.players) { median = bins[i]; break; }
+  }
+  return { kind, minRows: n0(data?.min_rows) || LUCK_MIN_ROWS, few: n0(k?.few), bins, total, median };
+}
