@@ -1107,6 +1107,22 @@ test('collector: cold tiers by recency, and the most overdue for its tier goes f
   assert.equal(c.status().revisitsDue, 0);
 });
 
+test('collector: players who bet small and have not played for a day are checked half as often', async () => {
+  const site = pagedSite({ upgrades: 1 });
+  site.feed = { liveDrops: [] };
+  const ctr = { upgrade: 1, case: 0 };
+  const known = [
+    { ...quietPlayer('small', T0 - 2 * DAY_MS, T0 - 7 * 3600e3, ctr), bet: 20 }, // 6 h tier doubled: not due at 7 h
+    { ...quietPlayer('big', T0 - 2 * DAY_MS, T0 - 7 * 3600e3, ctr), bet: 500 },
+    { ...quietPlayer('unknown', T0 - 2 * DAY_MS, T0 - 7 * 3600e3, ctr) }, // no stake seen yet: the normal tier
+  ];
+  const { c, done } = run(site, { budget: 6, initial: { profileProbed: true, rescanKey: 'custom-cases-2026-11-16', known } });
+  await done;
+  const order = site.calls.filter((p) => p.endsWith('/stats')).map((p) => p.split('/')[3]);
+  assert.deepEqual(order.sort(), ['big', 'unknown']);
+  assert.equal(c.exportState().known.find((k) => k.id === 'small').bet, 20, 'kept across restarts');
+});
+
 test('collector: reports counters that said "no new play" when the list later shows some', async () => {
   const site = pagedSite({ upgrades: 3 });
   site.feed = { liveDrops: [] };

@@ -211,8 +211,8 @@ reading after it jumps.
 
 ## How it samples
 
-One request every 8 seconds by default (`PULSE_GAP_MS`), about 450 an hour; the server runs at 4 seconds, about
-900 an hour. Each turn does the most urgent thing that is due:
+One request every 8 seconds by default (`PULSE_GAP_MS`), about 450 an hour; the server runs at 3 seconds, about
+1,200 an hour. Each turn does the most urgent thing that is due:
 
 1. On a clock: `GET /api/game/cases` every 6 hours (case prices), `GET /api/live-drops` every 30 to 90 s (finds
    active players; the feed shows big wins, so the sample leans towards big spenders), `GET /api/statistics` every
@@ -232,10 +232,14 @@ One request every 8 seconds by default (`PULSE_GAP_MS`), about 450 an hour; the 
      them are left out, or every player would start with a big win.
    - 2 × **follow**: one of the two lists of a followed player about every 90 s, for 2 hours after they were found.
    - 2 × **revisit a player playing now**, 1 × **any revisit that is due**: every player the feed has shown is
-     remembered (up to 20,000, for 14 days after they were last seen; over the cap, players never seen playing go first) and checked again for new rows: every 10
+     remembered (up to 8,000, about everyone who played in the last week, for 14 days after they were last seen;
+     over the cap, players never seen playing go first, then those who played longest ago; up to 1.10 the cap was
+     20,000, and 15,800 overdue checks of players gone for days held back those who play now) and checked again for new rows: every 10
      minutes while they played in the last 30 minutes (these come first), every 30 minutes if they played in the
      last 3 hours, every 2 hours within a day, every 6 hours within 3 days (`REVISIT_HOURS`), else every 24 hours
-     (`REVISIT_STALE_HOURS`). When more checks are due than requests allow, the most overdue for their tier go
+     (`REVISIT_STALE_HOURS`). Players who bet small (a typical stake under 100, about the lowest quarter) and
+     have not played for a day are checked half as often (12 and 48 hours): such a check rarely finds play, and
+     their rows are only read later, not lost. When more checks are due than requests allow, the most overdue for their tier go
      first, so the backlog delays every tier alike. The dashboard shows how many known players are playing now.
      A player who is not playing now is checked through their counters first (`/api/users/{id}/stats`:
      `upgradesMade`, `casesOpened`): one request for both lists, and a list is read only when its counter moved.
@@ -246,8 +250,8 @@ One request every 8 seconds by default (`PULSE_GAP_MS`), about 450 an hour; the 
      each (`HISTORY_PAGES`). This is what fills the time before the monitor ran. Up to 1.9 history had 2 turns
      and players playing now 1; with one request every 8 s that left about 75 checks an hour for players on
      the site, while 30 or more of them each need one every 10 minutes (about 200 an hour), so most of
-     "right now" was read late. The server now runs with `PULSE_GAP_MS=4000`, so history still gets about as
-     many requests an hour as before. Where each player's history
+     "right now" was read late. The server now runs with `PULSE_GAP_MS=3000`, so history gets more
+     requests an hour than before. Where each player's history
      stands is saved with the monitor's state, so a restart carries on instead of losing it.
 
 Before 1.4 history came last, after following, and following 30 players took every free turn, so older pages
@@ -258,7 +262,9 @@ Why revisits rather than the drop board alone: the board only shows drops worth 
 who play small never appear there. The site has no way to ask whether a given player is online (it only
 publishes the total online count), but a player's own history shows when they last played. So once the board has
 shown a player, revisits keep them in the sample whenever they play, small or big. The board's live websocket
-would catch every entry, but most entries are players already known, whose rows revisits read anyway.
+would catch every entry, but most entries are players already known, whose rows revisits read anyway. It also
+refuses anything but the site's own pages: `wss://caser.gg/api/ws` answers HTTP 403 to a script (checked
+December 2026), and the monitor does not pretend to be the site's page to get past that.
 
 Once per installation the monitor also reads one player's profile and logs only its field names (event
 `profile-fields`), in case the site adds or shows a last-online time there.

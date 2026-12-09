@@ -68,7 +68,15 @@ export const DEFAULTS = {
   activeMs: 30 * 60 * 1000,
   counterChecks: true, // check players who are not playing now through their counters first
   counterSlackMs: 60_000, // rows this close to a counter check are not counted as missed by it
-  knownMax: 20000, // players remembered for revisits (players never seen playing are dropped first)
+  // Players who bet small and have not played for a day are checked this many times less often: a check
+  // of a quiet player rarely finds play, and theirs moves the numbers least. Their rows are not lost, only
+  // read later (a revisit reads up to `maxPages` pages of what is new).
+  smallBet: 100, // typical stake per row under this is small (about the lowest quarter of players)
+  smallSlow: 2,
+  // Players remembered for revisits (players never seen playing are dropped first, then those who played
+  // longest ago). Up to 1.9 it was 20,000, and checks of players gone for days held back those of players
+  // who play now; 8,000 keeps about everyone who played in the last week.
+  knownMax: 8000,
   knownKeepMs: 14 * 24 * HOUR, // forget players neither in the feed nor seen playing for this long
   maxPlayers: 30, // followed at once
   maxQueue: 40, // found players waiting for their first look (oldest dropped first)
@@ -126,7 +134,8 @@ function importKnown(k, t, opt) {
     hist = { upgrade: job(), case: job() };
   } else hist = { upgrade: undefined, case: undefined };
   const ctr = k.ctr && Number.isFinite(k.ctr.upgrade) && Number.isFinite(k.ctr.case) ? { upgrade: k.ctr.upgrade, case: k.ctr.case } : null;
-  return { seen: k.seen ?? 0, revisited: k.revisited ?? 0, newest, hist, ctr, quiet: {} };
+  const bet = Number(k.bet) > 0 ? Number(k.bet) : 0;
+  return { seen: k.seen ?? 0, revisited: k.revisited ?? 0, newest, hist, ctr, quiet: {}, bet };
 }
 
 /**
@@ -262,13 +271,14 @@ export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveF
     if (ago <= opt.activeMs) return opt.revisitHotMs;
     if (ago <= 3 * HOUR) return opt.revisitWarmMs;
     if (ago <= 24 * HOUR) return opt.revisitMs;
-    if (ago <= opt.staleAfterMs) return opt.revisitColdMs;
-    return opt.revisitStaleMs;
+    const slow = k.bet > 0 && k.bet < opt.smallBet ? opt.smallSlow : 1;
+    if (ago <= opt.staleAfterMs) return opt.revisitColdMs * slow;
+    return opt.revisitStaleMs * slow;
   }
 
   function remember(id) {
     let k = known.get(id);
-    if (!k) known.set(id, (k = { seen: now(), revisited: now(), newest: { upgrade: 0, case: 0 }, hist: { upgrade: undefined, case: undefined }, ctr: null, quiet: {} }));
+    if (!k) known.set(id, (k = { seen: now(), revisited: now(), newest: { upgrade: 0, case: 0 }, hist: { upgrade: undefined, case: undefined }, ctr: null, quiet: {}, bet: 0 }));
     k.seen = now();
     return k;
   }
@@ -285,6 +295,8 @@ export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveF
         event('warn', 'counters', `Counter checks missed new play ${counterMisses} time(s) (latest: ${missed} ${stream} row(s)). The counters may lag; set COUNTER_CHECKS=0 if this keeps growing.`);
     }
     for (const r of rows) if (r.ts > k.newest[stream]) k.newest[stream] = r.ts;
+    // Typical stake, a moving average over the rows seen (any order is fine for a rough size).
+    for (const r of rows) if (r.stake > 0) k.bet = k.bet > 0 ? k.bet * 0.9 + r.stake * 0.1 : r.stake;
   }
 
   async function readFeed() {
@@ -795,7 +807,7 @@ export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveF
     /** What a restart should carry over (see `initial`). Holds real site ids: keep it local. */
     exportState() {
       return {
-        known: [...known].map(([id, k]) => ({ id, seen: k.seen, revisited: k.revisited, newest: k.newest, hist: k.hist, ctr: k.ctr })),
+        known: [...known].map(([id, k]) => ({ id, seen: k.seen, revisited: k.revisited, newest: k.newest, hist: k.hist, ctr: k.ctr, bet: Math.round(k.bet * 100) / 100 })),
         pageSize,
         pageProbe,
         profileProbed,
