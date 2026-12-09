@@ -1380,6 +1380,36 @@ test('collector: history waits while other work has turns, then reads, and resum
   assert.equal(Number(new URLSearchParams(resumed.split('?')[1]).get('offset')), p0.hist.upgrade.offset);
 });
 
+test('collector: a known player shown in the feed again is not found again: their new rows are new play', async () => {
+  const site = pagedSite({ upgrades: 4 }); // rows at T0, T0 - 30 min, ...; the feed shows player 7
+  const initial = {
+    profileProbed: true,
+    rescanKey: 'custom-cases-2026-11-16',
+    known: [{ id: '7', seen: T0 - 3 * 3600e3, revisited: T0, newest: { upgrade: T0 - 60 * 60000, case: 0 }, hist: { upgrade: null, case: null } }],
+  };
+  const { saved, done } = run(site, { budget: 5, initial });
+  await done;
+  const mine = saved.filter((r) => r.kind === 'upgrade');
+  assert.equal(mine.length, 2, 'only the rows newer than the last seen');
+  assert.ok(mine.every((r) => !r.back), 'not history, so where the player was found stays put');
+});
+
+test('collector: a known player shown again after more play than a re-look reads is found again', async () => {
+  // 30 rows a minute apart, pages of 50 at most: last seen 3 h ago, so the re-look cannot reach it in 2 pages.
+  const site = pagedSite({ upgrades: 400, stepMs: 60000 });
+  const initial = {
+    profileProbed: true,
+    rescanKey: 'custom-cases-2026-11-16',
+    pageProbe: 'capped',
+    known: [{ id: '7', seen: T0 - 5 * 3600e3, revisited: T0, newest: { upgrade: T0 - 300 * 60000, case: 0 }, hist: { upgrade: null, case: null } }],
+  };
+  const { saved, done } = run(site, { budget: 6, initial, options: { relookPages: 2 } });
+  await done;
+  const mine = saved.filter((r) => r.kind === 'upgrade');
+  assert.equal(mine.length, 100, 'two pages read');
+  assert.ok(mine.every((r) => r.back), 'incomplete: history, so the play around the win is left out');
+});
+
 test('collector: a player playing now whose last check found nothing is checked through counters', async () => {
   const site = pagedSite({ upgrades: 3 });
   site.feed = { liveDrops: [] };

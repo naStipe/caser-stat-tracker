@@ -91,6 +91,7 @@ export const DEFAULTS = {
   pageSize: 50,
   tryPageSize: 100,
   maxPages: 3, // per list per follow or revisit, only while every row on a page is new
+  relookPages: 5, // a known player the feed shows again: pages read back to the newest row seen before
   backoffMs: 5 * 60 * 1000,
   maxBackoffMs: 30 * 60 * 1000,
   errorStreak: 5, // this many failed turns in a row are reported
@@ -508,17 +509,37 @@ export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveF
   async function backfill({ id, skip }) {
     const u = await hashUser(id);
     const k = remember(id);
-    if (skip?.size) skips.set(id, new Set([...(skips.get(id) ?? []), ...skip]));
+    // A player looked at before (the feed shows them again later) is read back to the newest row seen before.
+    // When that read is complete, it holds all their play since, whatever it won: new play, and where they
+    // were found stays put. When it is not (more pages than `relookPages`), only the part just before the
+    // win was read, which is picked for being lucky: it is history, so it counts as being found again and
+    // the play around it is left out, as before 1.13.
+    const looked = { upgrade: k.hist.upgrade !== undefined, case: k.hist.case !== undefined };
+    if (skip?.size && !(looked.upgrade && looked.case)) skips.set(id, new Set([...(skips.get(id) ?? []), ...skip]));
     const seen = { upgrade: new Set(), case: new Set() };
     const cut = now() - opt.historyMs;
     for (const stream of STREAMS) {
+      const before = k.newest[stream];
       const { parse, len, full } = await readPage(id, u, stream, 0);
       // Every row on the page is "seen", skipped ones too, so following never counts them later.
       const all = parse({});
       for (const r of all) seen[stream].add(r.id);
       noteNewest(id, stream, all);
-      const keep = parse({ skip, back: true }).filter((r) => r.ts >= cut);
-      await save(keep, true);
+      if (looked[stream]) {
+        const pages = [{ parse, rows: all }];
+        let reached = !full || all.some((r) => r.ts <= before);
+        for (let p = 1, offset = len; !reached && p < opt.relookPages; p++) {
+          await doSleep(opt.gapMs);
+          const next = await readPage(id, u, stream, offset);
+          const rows = next.parse({});
+          for (const r of rows) seen[stream].add(r.id);
+          pages.push({ parse: next.parse, rows });
+          offset += next.len;
+          reached = !next.full || rows.some((r) => r.ts <= before);
+        }
+        const rows = reached ? pages.flatMap((pg) => pg.rows) : pages.flatMap((pg) => pg.parse({ skip, back: true }));
+        await save(rows.filter((r) => r.ts > before && r.ts >= cut), !reached);
+      } else await save(parse({ skip, back: true }).filter((r) => r.ts >= cut), true);
       // Older pages later, on history turns; only once per player.
       if (k.hist[stream] === undefined) k.hist[stream] = moreHistory(all, full, cut, len, 0);
       if (stream === 'upgrade') await doSleep(opt.gapMs);
@@ -641,7 +662,9 @@ export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveF
     for (const [i, stream] of streams.entries()) {
       // Rows newer than the last one seen are new play; with nothing seen yet, it is history.
       const since = k.newest[stream] || t - opt.historyMs;
-      const back = !k.newest[stream];
+      // A list never looked at is history (this read places where the player was found); a list looked at
+      // that was empty then is new play now.
+      const back = k.hist[stream] === undefined;
       let more = null; // with nothing seen yet: older pages still to read after this revisit
       for (let page = 0, offset = 0; page < opt.maxPages; page++) {
         const { parse, len, full } = await readPage(id, u, stream, offset);

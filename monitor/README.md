@@ -229,7 +229,15 @@ One request every 8 seconds by default (`PULSE_GAP_MS`), about 450 an hour; the 
    when another always has work (a kind with nothing to do passes its turn on). Per 8 turns:
    - 2 × **first look**: a newly found player's latest page of upgrades and case drops
      (`/api/game/upgrade/public-history/{id}`, `/api/users/{id}/inventory/history`). The feed wins that found
-     them are left out, or every player would start with a big win.
+     them are left out, or every player would start with a big win. A player looked at before, whom the feed
+     shows again more than 2 hours later, is read back to the newest row seen before (up to 5 pages). When that
+     reaches it, the rows are all their play since, whatever it won, and count as new play. When it does not, only
+     the part just before the win was read, which is picked for being lucky, so it counts as being found again and
+     the play around it is left out. Up to 1.12 every such look counted as being found again: on 9 December 2026
+     that left recent half-hour windows with 9 to 16 counted players out of 120 to 225, as busy players keep
+     reaching the feed. Counting those looks as new play without reading back to the last row would not do: the
+     play that would then count was clearly lucky (upgrade wins 1.03 against 0.94 of the shown odds, case hits
+     0.329 against 0.305), because only the newest page, just before the win, was read.
    - 2 × **follow**: one of the two lists of a followed player about every 90 s, for 2 hours after they were found.
    - 3 × **revisit a player playing now**, 1 × **any revisit that is due**: every player the feed has shown is
      remembered (up to 8,000, about everyone who played in the last week, for 14 days after they were last seen;
