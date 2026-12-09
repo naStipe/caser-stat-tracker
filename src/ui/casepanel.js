@@ -105,7 +105,12 @@ export function mountCasePanel(o) {
       content.replaceChildren(h('p', { class: 'error pad', role: 'alert', text: 'Could not compute the case outcomes.' }));
       return;
     }
-    render(info, res.value);
+    try {
+      render(info, res.value);
+    } catch (e) {
+      console.warn('[caser-tracker] case panel render failed', e);
+      content.replaceChildren(h('p', { class: 'error pad', role: 'alert', text: `Could not show the case items: ${e?.message || e}` }));
+    }
   }
 
   function render(info, odds) {

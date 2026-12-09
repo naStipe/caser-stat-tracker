@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Caser Stat Tracker
 // @namespace    caser-stat-tracker
-// @version      0.19.0
+// @version      0.19.1
 // @description  Records your case opens and upgrades on caser.gg / caser.one and shows ROI, upgrade odds and factor statistics. Your events are stored on the tracker's server under a random sync key, which also computes the statistics; no site login or token is sent. Only item names go to CSFloat for prices.
 // @match        https://caser.gg/*
 // @match        https://www.caser.gg/*
@@ -6007,6 +6007,9 @@ option { background: var(--surface); color: var(--text); }
   function oneInText(n) {
     return n < 10 ? fmtNumber(n, 1) : fmtInt(n);
   }
+  function chanceText(pct) {
+    return fmtChance(pct, pct < 0.01 ? 4 : pct < 1 ? 3 : 2);
+  }
   function icon2(d) {
     return s(
       "svg",
@@ -6078,13 +6081,17 @@ option { background: var(--surface); color: var(--text); }
         content.replaceChildren(h("p", { class: "error pad", role: "alert", text: "Could not compute the case outcomes." }));
         return;
       }
-      render(info, res.value);
+      try {
+        render(info, res.value);
+      } catch (e) {
+        console.warn("[caser-tracker] case panel render failed", e);
+        content.replaceChildren(h("p", { class: "error pad", role: "alert", text: `Could not show the case items: ${e?.message || e}` }));
+      }
     }
     function render(info, odds) {
       const c = cur();
       ttl.textContent = info.title;
       const multText = (m) => m === null ? "" : fmtMult(m);
-      const chanceText2 = (pct) => fmtChance(pct, pct < 0.01 ? 4 : pct < 1 ? 3 : 2);
       const outcome = (label, it, extra) => h(
         "div",
         { class: "box" },
@@ -6143,7 +6150,7 @@ option { background: var(--surface); color: var(--text); }
             "span",
             { class: "r" },
             h("span", { class: "price num" }, fmtMoney(it.price, c), it.mult !== null ? h("span", { class: ["mult", signClass(it.mult - 1)], text: fmtMult(it.mult) }) : null),
-            odds.hasChances ? h("span", { class: "second num" }, chanceText2(it.chance), it.oneIn !== null ? h("span", { class: "faint", text: ` \xB7 1 in ${oneInText(it.oneIn)}` }) : null) : null
+            odds.hasChances ? h("span", { class: "second num" }, chanceText(it.chance), it.oneIn !== null ? h("span", { class: "faint", text: ` \xB7 1 in ${oneInText(it.oneIn)}` }) : null) : null
           )
         );
       });
@@ -6597,7 +6604,7 @@ Click for the sales chart.` : r.name;
   }
 
   // src/main.js
-  var VERSION = true ? "0.19.0" : "dev";
+  var VERSION = true ? "0.19.1" : "dev";
   var UPDATE_URL = true ? "https://raw.githubusercontent.com/naStipe/caser-stat-tracker/main/dist/caser-tracker.user.js" : null;
   var pageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   var site = location.hostname.replace(/^www\./, "");
