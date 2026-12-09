@@ -237,6 +237,13 @@ export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveF
       onChange?.();
     } catch {}
   };
+  // Database checks fail now and then on a network blip; only a second failure in a row alerts.
+  const dbFails = new Map(); // code -> failures in a row
+  const dbFailed = (code, message) => {
+    const n = (dbFails.get(code) ?? 0) + 1;
+    dbFails.set(code, n);
+    event(n === 2 ? 'warn' : 'info', code, n > 1 ? `${message} (${n} times in a row)` : `${message} (will retry)`);
+  };
   const event = (level, code, message) => {
     try {
       onEvent?.({ level, code, message });
@@ -343,8 +350,9 @@ export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveF
     lastWatch = now();
     try {
       watched = [...new Set((await loadWatch()).map(String).filter((x) => /^[A-Za-z0-9_-]{1,200}$/.test(x)))];
+      dbFails.delete('case-watch');
     } catch (e) {
-      event('warn', 'case-watch', `Could not load the watched cases: ${e.message}`);
+      dbFailed('case-watch', `Could not load the watched cases: ${e.message}`);
     }
     for (const slug of watchHits.keys()) if (!watched.includes(slug)) watchHits.delete(slug);
     watchQueue.length = 0;
@@ -377,8 +385,9 @@ export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveF
     let j;
     try {
       j = await nextFetch();
+      dbFails.delete('player-read');
     } catch (e) {
-      event('warn', 'player-read', `Could not look for player reads: ${e.message}`);
+      dbFailed('player-read', `Could not look for player reads: ${e.message}`);
       return;
     }
     if (!j) return;
