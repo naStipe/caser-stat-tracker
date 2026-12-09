@@ -101,7 +101,16 @@
   .big { font-size: 30px; font-weight: 600; line-height: 1.1; text-align: right; }
   .big small { display: block; font-size: 12px; font-weight: 400; color: var(--faint); }
   .readout.small { min-height: 20px; font-size: 12.5px; margin: 2px 0 0; }
-  .predicts { font-size: 13px; margin-top: 6px; }
+  .predicts { font-size: 13px; margin-top: 8px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .badge { font-size: 11.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+  .badge.warn { color: var(--warn); border-color: rgba(216, 166, 80, 0.4); }
+  .facts { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; margin-top: 8px; }
+  .fact { display: inline-flex; gap: 6px; white-space: nowrap; }
+  details.help { margin-top: 10px; font-size: 12.5px; color: var(--faint); }
+  details.help summary { cursor: pointer; width: max-content; color: var(--muted); }
+  details.help summary:hover { color: var(--text); }
+  details.help p { margin: 6px 0 0; }
   .small-text { font-size: 12.5px; }
   .headline { font-size: 17px; font-weight: 600; margin-bottom: 6px; }
   .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
@@ -656,12 +665,14 @@ const clock = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minut
 function glanceLine({ kind, width }) {
   const g = view.glance[kind];
   const pts = g.points;
+  // The scale follows the points, not their ranges (one wide range would flatten the line), between 0.5 and 2;
+  // ranges and points beyond it are cut at the edge.
   const vals = [1];
-  for (const p of pts) if (ok(p.index)) vals.push(p.index, ...(p.ci ?? []));
-  const clipped = vals.filter(ok).map((q) => Math.max(0, Math.min(2.5, q)));
+  for (const p of pts) if (ok(p.index) && !p.thin) vals.push(p.index);
+  const clipped = vals.filter(ok).map((q) => Math.max(0.5, Math.min(2, q)));
   const lo0 = Math.min(0.85, ...clipped), hi0 = Math.max(1.15, ...clipped);
   const { lo, hi, ticks } = niceTicks(Math.max(0, lo0 - 0.02), hi0 + 0.02, 4);
-  const f = frame({ width, t0: g.from, t1: g.to, lo, hi, ticks, tickFmt: (q) => fmt(q, Math.round(q * 10) === q * 10 ? 1 : 2), span: g.to - g.from, H: 120, label: `${NAMES[kind][0]}: ${kind === 'upgrade' ? 'wins against normal' : 'hit index'} over the last 6 hours.` });
+  const f = frame({ width, t0: g.from, t1: g.to, lo, hi, ticks, tickFmt: (q) => fmt(q, Math.abs(q * 10 - Math.round(q * 10)) < 1e-9 ? 1 : 2), span: g.to - g.from, H: 120, label: `${NAMES[kind][0]}: ${kind === 'upgrade' ? 'wins against normal' : 'hit index'} over the last 6 hours.` });
   const { svg, x, y } = f;
   const yb = Math.round(y(1)) + 0.5;
   svg.append(s('line', { x1: f.padL, x2: f.W - f.padR, y1: yb, y2: yb, stroke: COLORS.diag, 'stroke-width': 1.25, 'stroke-dasharray': '5 4' }));
@@ -700,7 +711,7 @@ function glanceLine({ kind, width }) {
   const last = pts.filter((p) => ok(p.index) && !p.provisional && !p.thin).at(-1);
   if (last) svg.append(s('circle', { cx: x(last.t), cy: y(last.index), r: 3.5, fill: COLORS.line }));
   const readout = h('div', { class: 'readout small' });
-  const idle = () => readout.replaceChildren(h('span', { class: 'faint', text: runs.length ? `Each point: the ${durationText(view.compareMinutes)} before it. Dashed: rows still arriving. Grey dots: fewer than 5 players, too few to trust.` : 'Not enough rows in the last 6 hours yet.' }));
+  const idle = () => readout.replaceChildren(h('span', { class: 'faint', text: runs.length ? `Each point: the ${durationText(view.compareMinutes)} before it. Dashed: still arriving. Grey dots: under 5 players.` : 'Not enough rows in the last 6 hours yet.' }));
   idle();
   const marks = pts.filter((p) => ok(p.index)).map((p) => ({ cx: x(p.t), cy: y(p.index), p }));
   hover(f, marks, ({ p }) => readout.replaceChildren(
@@ -710,6 +721,15 @@ function glanceLine({ kind, width }) {
   return h('div', { class: 'chart' }, svg, readout);
 }
 
+/** Whether the "How to read this" part of the right-now cards is open; kept across the minute refresh. */
+let glanceHelpOpen = false;
+/** Fewer players than this in the window gets an "only N players" note next to the verdict. */
+const FEW_PLAYERS = 20;
+
+/**
+ * The right-now card: the verdict and number on top, a short row of facts, one line on the next window, and the
+ * explanations folded under "How to read this".
+ */
 function glanceCard(kind, width) {
   const c = view.compare[kind];
   const mo = view.compareMoney[kind];
@@ -723,51 +743,86 @@ function glanceCard(kind, width) {
     : c.strength === 'mild' ? `Slightly ${high ? 'high' : 'low'}, often chance`
     : `Unusually ${high ? 'high' : 'low'}`;
   const cls = c.strength === 'strong' ? (high ? 'good' : 'bad') : '';
-  const detail = c.strength === 'few'
-    ? (c.thin
-      ? `Needs at least ${MIN_WINDOW_PLAYERS} players in the ${durationText(m)} up to ${clock(c.to)}; there ${c.players === 1 ? 'is' : 'are'} ${fmtInt(c.players)} (${fmtInt(c.n)} ${what}). With so few, one player's habits are the whole window.`
-      : `Needs at least 30 ${what} in the ${durationText(m)} up to ${clock(c.to)}; there are ${fmtInt(c.n)}.`)
-    : `${kind === 'upgrade' ? 'Wins' : 'Hits'} at ${fmt2(c.index)} times the usual rate in the ${durationText(m)} up to ${clock(c.to)} (${fmtInt(c.n)} ${what}${ok(c.players) ? ` from ${fmtInt(c.players)} players` : ''}${c.ci ? `, 95% range ${fmt2(c.ci[0])}–${fmt2(c.ci[1])}` : ''}, z ${fmt(c.z, 1)}). ${
-        c.strength === 'noise' ? 'Random swings this size happen all the time.' : c.strength === 'mild' ? 'Checked every 30 minutes, about 2 a day look like this by chance alone.' : 'Chance alone gives this about once a week.'}`;
-  const before = c.before.verdict === 'few' ? '' : ` The ${m === 60 ? '3 hours' : `${3 * m} minutes`} before: ${fmt2(c.base.index)}.`;
+  const arrival = arrivalOf(kind, c.n, m);
+  const filling = arrival.a && arrival.a.share < 0.8;
+
+  // Badges under the verdict: what limits how far the number can be trusted.
+  const badges = [];
+  if (filling) badges.push(h('span', { class: 'badge warn', title: 'Rows for this window are still arriving; the number can still move a lot.', text: `still filling · ${pct(arrival.a.share, 0)} in` }));
+  if (c.strength !== 'few' && ok(c.players) && c.players < FEW_PLAYERS) badges.push(h('span', { class: 'badge', title: 'Few players: a single player’s streak can make most of this window.', text: `only ${fmtInt(c.players)} players` }));
+
+  const fact = (label, value, cls2) => h('span', { class: 'fact' }, h('span', { class: 'faint', text: label }), h('span', { class: ['num', cls2], text: value }));
+  const beforeLabel = m === 60 ? '3 h before' : `${3 * m} min before`;
+  const facts = h('div', { class: 'facts' },
+    fact(kind === 'upgrade' ? 'Upgrades' : 'Opens', fmtInt(c.n)),
+    ok(c.players) ? fact('Players', fmtInt(c.players), c.players < FEW_PLAYERS ? 'warn-text' : null) : null,
+    c.ci ? fact('95% range', `${fmt2(c.ci[0])}–${fmt2(c.ci[1])}`) : null,
+    c.before.verdict === 'few' ? null : fact(beforeLabel, fmt2(c.base.index)),
+    arrival.a ? fact('Rows in', `~${pct(arrival.a.share, 0)}${ok(arrival.a.expected) ? `, may reach ${fmtInt(arrival.a.expected)}` : ''}`, filling ? 'warn-text' : null) : null);
+
+  // The next window, in one line. The link is about wins or hits; money after is checked separately.
   const p = view.persistence[kind][m];
-  const predicts = p.verdict === 'few'
-    ? `Not enough history yet to check whether a window like this says anything about the next one (${fmtInt(p.pairs)} of 20 pairs).`
-    : p.verdict === 'none'
-      ? `It does not predict the next ${durationText(m)}: over 7 days, consecutive windows were unrelated (correlation ${signed(p.r)}, range ${signed(p.ci[0])} to ${signed(p.ci[1])}).`
-      : `Over 7 days a window like this ${p.verdict === 'carry' ? 'tended to be followed by a similar one' : 'tended to be followed by the opposite'} (correlation ${signed(p.r)}, range ${signed(p.ci[0])} to ${signed(p.ci[1])}).`;
-  // A link of 0.3 or more is strong enough to read a direction from: the next window's expected z is r times this one's.
-  // Green or red only when that direction is clear, i.e. this window is itself at least 1 z away from normal.
   const strong = (p.verdict === 'carry' || p.verdict === 'reverse') && Math.abs(p.r) >= STRONG_R;
   const nextZ = strong && ok(c.z) ? p.r * c.z : null;
   const lean = ok(nextZ) && Math.abs(c.z) >= 1 ? (nextZ > 0 ? 'up' : 'down') : null;
-  const forecast = !strong ? ''
-    : lean ? ` Strong link: expect the next ${durationText(m)} ${lean === 'up' ? 'above' : 'below'} normal (z about ${signed(nextZ)}).`
-    : ' Strong link, but this window is close to normal, so the next one should be too.';
-  // The link is about wins or hits; whether the window after paid more is a separate question, answered here.
-  const money = moneyAfter(p.money, lean, m);
-  const predictsCls = lean === 'up' ? (p.money?.better ? 'pos' : 'warn-text') : lean === 'down' ? 'neg' : p.verdict === 'carry' || p.verdict === 'reverse' ? 'warn-text' : 'muted';
+  const money = moneyVerdict(p.money, lean);
+  const more = kind === 'upgrade' ? 'wins' : 'hits';
+  const nextText = p.verdict === 'few' ? `not enough history to tell yet (${fmtInt(p.pairs)} of 20 pairs)`
+    : p.verdict === 'none' ? 'this window says nothing about it (over 7 days, one window did not predict the next)'
+    : !strong ? 'only a weak link to this window, no clear direction'
+    : !lean ? 'likely close to normal, like this one'
+    : `${lean === 'up' ? `more ${more}` : `fewer ${more}`} likely (z about ${signed(nextZ)})${
+        money === 'more' ? ', and more money back' : money === 'less' ? ', and less money back'
+        : money === 'same' ? `, but not ${lean === 'up' ? 'more' : 'less'} money back` : ''}`;
+  const nextCls = lean === 'up' ? (money === 'more' ? 'pos' : 'warn-text') : lean === 'down' ? 'neg' : 'muted';
+
+  // The long explanations, folded away.
+  const detail = c.strength === 'few'
+    ? (c.thin
+      ? `Needs at least ${MIN_WINDOW_PLAYERS} players in the ${durationText(m)} up to ${clock(c.to)}; there ${c.players === 1 ? 'is' : 'are'} ${fmtInt(c.players)}. With so few, one player's habits are the whole window.`
+      : `Needs at least 30 ${what} in the ${durationText(m)} up to ${clock(c.to)}; there are ${fmtInt(c.n)}.`)
+    : `${kind === 'upgrade' ? 'Wins' : 'Hits'} at ${fmt2(c.index)} times the usual rate in the ${durationText(m)} up to ${clock(c.to)} (z ${fmt(c.z, 1)}). ${
+        c.strength === 'noise' ? 'Random swings this size happen all the time.' : c.strength === 'mild' ? 'Checked every 30 minutes, about 2 a day look like this by chance alone.' : 'Chance alone gives this about once a week.'}`;
+  const link = p.verdict === 'few' ? `Whether one window predicts the next needs 20 pairs of windows; there are ${fmtInt(p.pairs)}.`
+    : p.verdict === 'none' ? `Over 7 days consecutive windows were unrelated (correlation ${signed(p.r)}, range ${signed(p.ci[0])} to ${signed(p.ci[1])}).`
+    : `Over 7 days a window like this ${p.verdict === 'carry' ? 'tended to be followed by a similar one' : 'tended to be followed by the opposite'} (correlation ${signed(p.r)}, range ${signed(p.ci[0])} to ${signed(p.ci[1])}). A direction is read only from a correlation of ${fmt(STRONG_R, 1)} or more and a window at least 1 z from normal.${moneyAfter(p.money, lean, m)}`;
+  const arriving = `Rows after ${clock(lag.at)} are still arriving (${!lag.known ? `assumed ${Math.round(lag.lagMs / 60000)} min until enough arrival times are measured` : lag.capped ? '80% take over 2 hours to arrive; windows count as complete after 2 hours' : `80% arrive within ${Math.round(lag.lagMs / 60000)} min`}). ${arrival.text} “Rows in” compares this window with earlier ones at the same age: the rows they had then, against the rows they had 24 hours after they ended (12 hours until a day of such windows exists). Early rows are not luckier or unluckier than late ones, but a low share means the number can still move a lot.`;
+  const help = h('details', { class: 'help', open: glanceHelpOpen, ontoggle: (e) => { glanceHelpOpen = e.target.open; } },
+    h('summary', { text: 'How to read this' }),
+    h('p', { text: detail }),
+    h('p', { text: link }),
+    h('p', { text: arriving }),
+    h('p', { text: `Return per 1 in this window: ${fmt3(mo.recent.ratio)}, before it ${fmt3(mo.base.ratio)}. One big win moves it a lot, so the verdict uses ${more} instead.` }));
+
   return h('section', { class: cls },
     h('div', { class: 'glance-top' },
-      h('div', null, h('div', { class: 'kind', text: `${NAMES[kind][0]}, last ${durationText(m)}` }), h('div', { class: 'headline', text: word })),
+      h('div', null,
+        h('div', { class: 'kind', text: `${NAMES[kind][0]}, last ${durationText(m)}` }),
+        h('div', { class: 'headline', text: word }),
+        badges.length ? h('div', { class: 'badges' }, badges) : null),
       h('div', { class: ['big', 'num', !ok(c.index) || c.strength === 'few' ? 'faint' : cls === 'good' ? 'pos' : cls === 'bad' ? 'neg' : ''] }, fmt2(c.index), h('small', { text: kind === 'upgrade' ? '× normal' : '× usual hits' }))),
     glanceLine({ kind, width }),
-    h('div', { class: 'muted', text: detail + before }),
-    completenessLine(kind, c.n, m),
-    h('div', { class: ['predicts', predictsCls], text: predicts + forecast + money }),
-    h('div', { class: 'hint', text: `Return per 1: ${fmt3(mo.recent.ratio)}, before ${fmt3(mo.base.ratio)}. Rows after ${clock(lag.at)} are still arriving (${!lag.known ? `assumed ${Math.round(lag.lagMs / 60000)} min until enough arrival times are measured` : lag.capped ? `80% take over 2 hours to arrive; windows count as complete after 2 hours` : `80% arrive within ${Math.round(lag.lagMs / 60000)} min`}). Rows so far compares this window with the earlier ones of the last 3 days at the same age: the rows they had then, against the rows they had 24 hours after they ended (12 hours until a day of such windows exists). Most rows come from reading newly found players' history, so this share swings a lot from hour to hour; early rows are not luckier or unluckier than late ones, but a low share means the reading can still move a lot.` }));
+    facts,
+    h('div', { class: ['predicts', nextCls] }, h('span', { class: 'faint', text: `Next ${durationText(m)}: ` }), nextText),
+    help);
 }
 
-/** How complete the compared window probably is, from monitor_arrival (loaded after the rest of the page). */
-function completenessLine(kind, n, m) {
+/** How complete the compared window probably is, from monitor_arrival (loaded after the rest of the page): {a, text}. */
+function arrivalOf(kind, n, m) {
   const c = arrivalCache.get(m);
-  if (!c) return h('div', { class: 'faint', text: arrivalError ? `How complete this ${durationText(m)} is could not be loaded: ${arrivalError}` : `Measuring how complete this ${durationText(m)} is…` });
+  if (!c) return { a: null, text: arrivalError ? `How complete this window is could not be loaded: ${arrivalError}.` : 'How complete this window is: still measuring.' };
   const a = arrivalShare(c.data, kind, n);
-  if (!a) return h('div', { class: 'faint', text: `How complete this ${durationText(m)} is: not measured yet (needs ${ARRIVAL_MIN_WINDOWS[12]} earlier windows whose 12 hours have passed).` });
+  if (!a) return { a: null, text: `How complete this window is: not measured yet (needs ${ARRIVAL_MIN_WINDOWS[12]} earlier windows whose 12 hours have passed).` };
   const spread = ok(a.p10) && ok(a.p90) ? `; single windows ranged ${pct(a.p10, 0)}–${pct(a.p90, 0)}` : '';
-  const end = ok(a.expected) ? ` It may end up near ${fmtInt(a.expected)} ${NAMES[kind][1]}.` : '';
-  return h('div', { class: a.share < 0.8 ? 'warn-text' : 'muted', style: 'margin-top:6px',
-    text: `Rows so far: about ${pct(a.share, 0)} of what earlier windows this old went on to have after ${a.hours} hours (${fmtInt(a.windows)} windows${spread}).${end}` });
+  return { a, text: `So far it has about ${pct(a.share, 0)} of the rows earlier windows this old went on to have after ${a.hours} hours (${fmtInt(a.windows)} windows${spread}).` };
+}
+
+/** After windows as good (or bad) as this one, did the next window pay back more, less or the same? null when unknown. */
+function moneyVerdict(money, lean) {
+  if (!money || !lean) return null;
+  const g = lean === 'up' ? money.high : money.low;
+  if (!g?.ci || !ok(money.all?.ratio)) return null;
+  return g.ci[0] > money.all.ratio ? 'more' : g.ci[1] < money.all.ratio ? 'less' : 'same';
 }
 
 const signed = (v) => (ok(v) ? `${v >= 0 ? '+' : '−'}${fmt(Math.abs(v), 2)}` : DASH);
