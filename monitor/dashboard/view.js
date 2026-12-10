@@ -35,8 +35,8 @@ export const RANGES = {
 export const WINDOWS = [1, 2, 5, 10, 15, 20, 30, 60, 120, 360, 1440];
 const MAX_WINDOWS = 800;
 const MIN_WINDOWS = 3;
-/** The window each range starts with. */
-export const DEFAULT_WINDOW = { '30m': 1, '1h': 2, '3h': 5, '6h': 10, '24h': 15, '3d': 30, '7d': 60, '30d': 360 };
+/** The window each range starts with. 24h starts at 30 min, the coarser of the two that come from the database's running totals; 15 min is as quick once the 15-minute slots exist, finer ones read every raw row of the day (about 1 million) and take 6 to 20 s. */
+export const DEFAULT_WINDOW = { '30m': 1, '1h': 2, '3h': 5, '6h': 10, '24h': 30, '3d': 30, '7d': 60, '30d': 360 };
 
 /** Step of the comparison report and of the glance lines. */
 export const STEP = 5 * MIN;
@@ -50,9 +50,10 @@ const MIN_LAG_ROWS = 200;
 /** Window sizes that give a range between MIN_WINDOWS and MAX_WINDOWS windows. */
 export function windowsFor(key) {
   const span = (RANGES[key] ?? RANGES['24h']).span;
-  // Over a day, only whole half hours, and over 8 days whole 6 hours: the database answers those from its running
-  // totals (fast at any range); finer windows need the raw rows, which only stay fast over a day or so.
-  const step = span > 8 * DAY ? 360 : span > DAY ? 30 : 1;
+  // Over a day, only whole quarter hours, and over 8 days whole 6 hours: the database answers those from its running
+  // totals (fast at any range, which keep 15-minute slots); finer windows need the raw rows, which only stay fast
+  // over a day or so.
+  const step = span > 8 * DAY ? 360 : span > DAY ? 15 : 1;
   return WINDOWS.filter((m) => m % step === 0 && span / (m * MIN) <= MAX_WINDOWS && span / (m * MIN) >= MIN_WINDOWS);
 }
 
