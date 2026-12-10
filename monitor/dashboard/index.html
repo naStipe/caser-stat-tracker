@@ -107,6 +107,7 @@
   .badge.warn { color: var(--warn); border-color: rgba(216, 166, 80, 0.4); }
   .facts { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; margin-top: 8px; }
   .fact { display: inline-flex; gap: 6px; white-space: nowrap; }
+  .facts.by-chance { margin-top: 6px; }
   details.help { margin-top: 10px; font-size: 12.5px; color: var(--faint); }
   details.help summary { cursor: pointer; width: max-content; color: var(--muted); }
   details.help summary:hover { color: var(--text); }
@@ -761,6 +762,18 @@ function glanceCard(kind, width) {
     c.before.verdict === 'few' ? null : fact(beforeLabel, fmt2(c.base.index)),
     arrival.a ? fact('Rows in', `~${pct(arrival.a.share, 0)}${ok(arrival.a.expected) ? `, may reach ${fmtInt(arrival.a.expected)}` : ''}`, filling ? 'warn-text' : null) : null);
 
+  // Upgrades only: wins against normal per shown chance, same window. Strong colour at |z| 3, as the card.
+  const bandFact = (b) => {
+    const few = b.strength === 'few';
+    const tip = few ? `${b.label}: ${fmtInt(b.n)} upgrades, ${fmtInt(b.players ?? 0)} players; too few to judge.`
+      : `${b.label}: wins at ${fmt2(b.index)}× normal (z ${signed1(b.z)}), ${fmtInt(b.n)} upgrades, ${fmtInt(b.players)} players, 95% range ${fmt2(b.ci[0])}–${fmt2(b.ci[1])}.`;
+    const cls2 = few ? 'faint' : b.strength === 'noise' ? null : b.z > 0 ? 'pos' : 'neg';
+    return h('span', { class: 'fact', title: tip }, h('span', { class: 'faint', text: b.label }),
+      h('span', { class: ['num', cls2], style: !few && b.strength === 'mild' ? 'opacity:.7' : null, text: few ? DASH : `${b.index >= 1 ? '+' : '−'}${fmt(Math.abs(b.index - 1) * 100, 0)}%` }));
+  };
+  const byChance = c.bands && c.bands.some((b) => b.n > 0)
+    ? h('div', { class: 'facts by-chance' }, h('span', { class: 'faint', text: 'Wins by chance:' }), c.bands.map(bandFact)) : null;
+
   // The next window, in one line. The link is about wins or hits; money after is checked separately.
   const p = view.persistence[kind][m];
   const strong = (p.verdict === 'carry' || p.verdict === 'reverse') && Math.abs(p.r) >= STRONG_R;
@@ -792,6 +805,7 @@ function glanceCard(kind, width) {
     h('summary', { text: 'How to read this' }),
     h('p', { text: detail }),
     h('p', { text: link }),
+    byChance ? h('p', { text: 'Wins by chance: the same window split by the chance the site showed. +20% means 1.2 times as many wins as normal for that chance (normal is the last 7 days’ real rate for that chance and session phase). Coloured faintly at z 2 to 3, fully at z 3 or more; a dash means too few upgrades or under 5 players. Hover a number for its z and range. Each group is smaller than the whole window, so its swings are bigger and chance alone often makes one of the five look unusual.' }) : null,
     h('p', { text: arriving }),
     h('p', { text: 'Tracked players: the monitor cannot see everyone online. It finds players when the site’s big-win feed shows them and follows each for 2 hours, and it leaves out their play from 2 hours before to 30 minutes after that moment (they were found right after a big win). So a window holds the play of the few followed players, plus older history read later.' }),
     h('p', { text: `Return per 1 in this window: ${fmt3(mo.recent.ratio)}, before it ${fmt3(mo.base.ratio)}. One big win moves it a lot, so the verdict uses ${more} instead.` }));
@@ -802,9 +816,11 @@ function glanceCard(kind, width) {
         h('div', { class: 'kind', text: `${NAMES[kind][0]}, last ${durationText(m)}` }),
         h('div', { class: 'headline', text: word }),
         badges.length ? h('div', { class: 'badges' }, badges) : null),
-      h('div', { class: ['big', 'num', !ok(c.index) || c.strength === 'few' ? 'faint' : cls === 'good' ? 'pos' : cls === 'bad' ? 'neg' : ''] }, fmt2(c.index), h('small', { text: kind === 'upgrade' ? '× normal' : '× usual hits' }))),
+      h('div', { class: ['big', 'num', !ok(c.index) || c.strength === 'few' ? 'faint' : cls === 'good' ? 'pos' : cls === 'bad' ? 'neg' : ''] }, fmt2(c.index), h('small', { text: kind === 'upgrade' ? '× normal' : '× usual hits' }),
+        ok(c.z) && c.strength !== 'few' ? h('small', { title: 'How far from normal in typical random swings for a window this size. Within ±2 is common; 3 or more turns the card green or red.', text: `z ${signed1(c.z)}` }) : null)),
     glanceLine({ kind, width }),
     facts,
+    byChance,
     h('div', { class: ['predicts', nextCls] }, h('span', { class: 'faint', text: `Next ${durationText(m)}: ` }), nextText),
     help);
 }

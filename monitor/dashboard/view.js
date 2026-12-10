@@ -453,6 +453,40 @@ export const CHANCE_GROUPS = [
   [2, '15–35%'],
   [3, '35% and up'],
 ];
+/** Chance groups of the right-now card's "by chance" row: band letters and label. */
+export const WINDOW_BANDS = [
+  ['ab', 'under 15%'],
+  ['c', '15–25%'],
+  ['d', '25–35%'],
+  ['e', '35–55%'],
+  ['fg', '55% and up'],
+];
+
+/**
+ * Upgrade wins against normal per chance group over [from, to), from the comparison report's pb5 rows [bucket,
+ * band, player, n, wins, normal wins, variance]. The range is clustered by player as in clusterIndex. Null when
+ * the report did not send pb5.
+ */
+export function windowBands(pb5, from, to) {
+  if (!Array.isArray(pb5)) return null;
+  return WINDOW_BANDS.map(([letters, label]) => {
+    const per = new Map();
+    let n = 0, obs = 0, exp = 0, v = 0;
+    for (const r of pb5) {
+      if (!(r[0] >= from && r[0] < to) || !letters.includes(r[1])) continue;
+      const a = per.get(r[2]) ?? { obs: 0, exp: 0 };
+      a.obs += n0(r[4]);
+      a.exp += n0(r[5]);
+      per.set(r[2], a);
+      n += n0(r[3]); obs += n0(r[4]); exp += n0(r[5]); v += n0(r[6]);
+    }
+    let ss = 0;
+    for (const a of per.values()) ss += (a.obs - a.exp) ** 2;
+    const ix = clusterIndex(indexOf({ n, obs, exp, v }), { players: per.size, ss, top: 0, n });
+    return { band: letters, label, ...againstNormal(ix, { minExp: 3, minN: 20 }) };
+  });
+}
+
 export const BANDS = [
   ['a', 'under 10%'],
   ['b', '10–15%'],
@@ -608,7 +642,8 @@ export function buildReport({ report, cmp, week = null, predict = null, heatRepo
     const sb = sumRows(inPart(settled.at - 4 * len, settled.at - len));
     const ri = clusterIndex(rowIndex(kind, sr), windowPlayers(cmp?.pl, kind, settled.at - len, settled.at));
     const bi = rowIndex(kind, sb);
-    out.compare[kind] = { ...againstNormal(ri), from: settled.at - len, to: settled.at, before: compareIndex(rowCounts(kind, sr), rowCounts(kind, sb)), base: bi };
+    out.compare[kind] = { ...againstNormal(ri), from: settled.at - len, to: settled.at, before: compareIndex(rowCounts(kind, sr), rowCounts(kind, sb)), base: bi,
+      bands: kind === 'upgrade' ? windowBands(cmp?.pb5, settled.at - len, settled.at) : null };
     out.compareMoney[kind] = compareRatios(
       { n: sr.n ?? 0, players: sr.players ?? 0, sx: sr.sx ?? 0, sy: sr.sy ?? 0, gxx: sr.gxx ?? 0, gyy: sr.gyy ?? 0, gxy: sr.gxy ?? 0 },
       { n: sb.n ?? 0, players: sb.players ?? 0, sx: sb.sx ?? 0, sy: sb.sy ?? 0, gxx: sb.gxx ?? 0, gyy: sb.gyy ?? 0, gxy: sb.gxy ?? 0 },

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CasePrices, upgradeRows, caseRows, feedDrops, feedTier, feedItems, feedSample, volumeSample, hashUser } from '../src/parse.js';
 import { aggregate, ratioOf, compareRatios, combine, volumeRates, pulseSummary, pulseWindows, indexOf, compareIndex, HOUR } from '../dashboard/stats.js';
-import { rangeSpec, onlineSeries, buildReport, monitorHealth, compareSpec, windowsFor, pickWindow, settledAt, againstNormal, persistence, situation, dailyPattern, sumsToSeries, sharedShift, depositCheck, STEP, DEFAULT_LAG, tailCounts, arrivalShare, windowPlayers, clusterIndex, MIN_WINDOW_PLAYERS, luckReport, LUCK_BINS } from '../dashboard/view.js';
+import { rangeSpec, onlineSeries, buildReport, monitorHealth, compareSpec, windowsFor, pickWindow, settledAt, againstNormal, persistence, situation, dailyPattern, sumsToSeries, sharedShift, depositCheck, STEP, DEFAULT_LAG, tailCounts, arrivalShare, windowPlayers, windowBands, WINDOW_BANDS, clusterIndex, MIN_WINDOW_PLAYERS, luckReport, LUCK_BINS } from '../dashboard/view.js';
 import { createCollector, HttpError, fieldNames } from '../src/collector.js';
 import { createSite, jwtExpiry } from '../src/site.js';
 import { createCloud } from '../src/cloud.js';
@@ -1605,4 +1605,29 @@ test('luck: a detailed long answer reads like a raw one, and says where details 
   assert.equal(r.detailSince, T);
   assert.equal(r.afterOnly, true);
   assert.deepEqual(r.total.wg, [0, 1, 0, 0, 0]);
+});
+
+test('windowBands: wins against normal per chance group, clustered by player, only inside the window', () => {
+  const T = T0;
+  const rows = [];
+  // 10 players with 10%-ish upgrades: 10 each, 2 wins where 1.6 are normal; and the same in band b.
+  for (let p = 0; p < 10; p++) {
+    rows.push([T, 'a', `p${p}`, 10, 2, 1.6, 1.44]);
+    rows.push([T, 'b', `p${p}`, 10, 2, 1.6, 1.44]);
+  }
+  // A 50% band with only 3 players: too few to judge.
+  for (let p = 0; p < 3; p++) rows.push([T, 'e', `q${p}`, 20, 10, 10, 5]);
+  // Outside the window: ignored.
+  rows.push([T + 300000, 'c', 'x', 100, 100, 20, 16]);
+  const out = windowBands(rows, T, T + 300000);
+  assert.deepEqual(out.map((b) => b.band), WINDOW_BANDS.map(([b]) => b));
+  const low = out[0];
+  assert.equal(low.n, 200);
+  assert.equal(low.players, 10, 'a and b are one group; a player in both counts once');
+  assert.ok(Math.abs(low.index - 1.25) < 1e-9);
+  assert.ok(low.z > 0 && low.strength !== 'few');
+  assert.equal(out[1].n, 0, 'the row outside the window is not counted');
+  assert.equal(out[1].strength, 'few');
+  assert.equal(out[3].strength, 'few', 'under 5 players');
+  assert.equal(windowBands(undefined, T, T + 1), null, 'an old report without pb5');
 });
