@@ -172,6 +172,7 @@ p { margin: 0; }
 .legend .sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
 .legend .sw.dash { width: 14px; height: 0; border-radius: 0; border-top: 1.5px dashed #6b7480; }
 .legend .sw.hollow { border: 1.5px solid var(--muted); background: transparent; }
+.legend .zoomreset { margin: 0 0 0 auto; font-size: 11.5px; }
 
 .chart { position: relative; }
 .chart svg { display: block; overflow: visible; }

@@ -404,9 +404,13 @@ export function histogramChart({ bins, width }) {
   return h('div', { class: 'chart' }, svg);
 }
 
+let clipSeq = 0;
+
 /**
  * Money flow: running "withdrawn minus deposited" over real time as a step line,
  * with deposit and withdrawal marks. series: [{ts, kind, amount, cumulativeNet}] ordered by ts.
+ * Wheel or pinch zooms the time axis around the pointer, drag pans, double-click resets.
+ * The value axis fits the visible part.
  */
 export function moneyChart({ series, width, currency = '' }) {
   const W = Math.max(200, Math.floor(width));
@@ -417,14 +421,23 @@ export function moneyChart({ series, width, currency = '' }) {
   const padB = 22;
   const iw = W - padL - padR;
   const ih = H - padT - padB;
+  const DAY = 86_400_000;
   const pts = series.filter((p) => p && okNum(p.ts) && okNum(p.cumulativeNet));
   const t0 = pts[0].ts;
   const t1 = Math.max(pts[pts.length - 1].ts, t0 + 1);
-  const vals = pts.map((p) => p.cumulativeNet);
-  const { lo, hi, ticks } = niceTicks(Math.min(0, ...vals), Math.max(0, ...vals), 4);
-  const x = (t) => padL + ((t - t0) / (t1 - t0)) * iw;
-  const y = (v) => padT + ih - ((v - lo) / (hi - lo || 1)) * ih;
+  const full = t1 - t0;
+  const minSpan = Math.min(full, Math.max(10 * 60_000, full / 5000));
   const last = pts[pts.length - 1];
+  const r = pts.length > 300 ? 1.75 : 2.75;
+
+  // Visible time window.
+  let a = t0;
+  let b = t1;
+  const zoomed = () => a > t0 || b < t1;
+  const x = (t) => padL + ((t - a) / (b - a)) * iw;
+  const tAt = (px) => a + ((px - padL) / iw) * (b - a);
+  let y = () => 0;
+
   const svg = s('svg', {
     width: W,
     height: H,
@@ -432,62 +445,209 @@ export function moneyChart({ series, width, currency = '' }) {
     role: 'img',
     'aria-label': `Withdrawn minus deposited over time, now ${fmtMoney(last.cumulativeNet, currency, { sign: true })}`,
   });
-  for (const t of ticks) {
-    const yy = Math.round(y(t)) + 0.5;
-    svg.append(
-      s('line', { x1: padL, x2: W - padR, y1: yy, y2: yy, stroke: t === 0 ? COLORS.zero : COLORS.grid, 'stroke-width': 1 }),
-      s('text', { x: padL - 6, y: yy + 3.5, 'text-anchor': 'end', text: compact(t) }),
-    );
-  }
-  svg.append(
-    s('text', { x: padL, y: H - 6, 'text-anchor': 'start', text: fmtDateShort(t0) }),
-    s('text', { x: W - padR, y: H - 6, 'text-anchor': 'end', text: fmtDateShort(last.ts) }),
-  );
-  let d = `M${x(t0).toFixed(1)},${y(0).toFixed(1)}`;
-  for (const p of pts) d += `H${x(p.ts).toFixed(1)}V${y(p.cumulativeNet).toFixed(1)}`;
-  svg.append(s('path', { d, fill: 'none', stroke: COLORS.line, 'stroke-width': 1.5, 'stroke-linejoin': 'round' }));
-  const r = pts.length > 300 ? 1.75 : 2.75;
-  for (const p of pts) svg.append(s('circle', { cx: x(p.ts), cy: y(p.cumulativeNet), r, fill: p.kind === 'withdrawal' ? COLORS.withdrawal : COLORS.deposit }));
+  const clipId = `cst-money-clip-${++clipSeq}`;
+  svg.append(s('defs', null, s('clipPath', { id: clipId }, s('rect', { x: padL - r - 1, y: padT - r - 1, width: iw + 2 * r + 2, height: ih + 2 * r + 2 }))));
+  const axes = s('g');
+  const plot = s('g', { 'clip-path': `url(#${clipId})` });
+  const ring = s('circle', { r: 6, fill: 'none', stroke: COLORS.marker, 'stroke-width': 1, visibility: 'hidden' });
+  const hit = s('rect', { x: padL, y: padT, width: iw, height: ih, fill: 'transparent', style: { touchAction: 'pan-y', cursor: 'grab' } });
+  svg.append(axes, plot, ring, hit);
+
+  // Index of the first point at or after t (binary search).
+  const lowerBound = (t) => {
+    let lo = 0;
+    let hi = pts.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (pts[m].ts < t) lo = m + 1;
+      else hi = m;
+    }
+    return lo;
+  };
+  let vis = pts;
+
+  const draw = () => {
+    const i0 = lowerBound(a);
+    const i1 = lowerBound(b + 1e-6);
+    vis = pts.slice(i0, i1);
+    // Value carried in at the left edge: the step line holds the previous total until the next payment.
+    const carry = i0 > 0 ? pts[i0 - 1].cumulativeNet : 0;
+    const vals = vis.map((p) => p.cumulativeNet);
+    vals.push(carry);
+    if (!zoomed()) vals.push(0);
+    const { lo, hi, ticks } = niceTicks(Math.min(...vals), Math.max(...vals), 4);
+    y = (v) => padT + ih - ((v - lo) / (hi - lo || 1)) * ih;
+
+    axes.replaceChildren();
+    for (const t of ticks) {
+      const yy = Math.round(y(t)) + 0.5;
+      axes.append(
+        s('line', { x1: padL, x2: W - padR, y1: yy, y2: yy, stroke: t === 0 ? COLORS.zero : COLORS.grid, 'stroke-width': 1 }),
+        s('text', { x: padL - 6, y: yy + 3.5, 'text-anchor': 'end', text: compact(t) }),
+      );
+    }
+    const label = b - a < 2 * DAY ? fmtDateTime : fmtDateShort;
+    const nLabels = iw > 420 ? 4 : iw > 260 ? 3 : 2;
+    for (let k = 0; k < nLabels; k++) {
+      const f = k / (nLabels - 1);
+      axes.append(s('text', { x: padL + f * iw, y: H - 6, 'text-anchor': k === 0 ? 'start' : k === nLabels - 1 ? 'end' : 'middle', text: label(a + f * (b - a)) }));
+    }
+
+    plot.replaceChildren();
+    const from = Math.max(0, i0 - 1);
+    const to = Math.min(pts.length, i1 + 1);
+    let d = from === 0 ? `M${x(t0).toFixed(1)},${y(0).toFixed(1)}` : `M${x(pts[from].ts).toFixed(1)},${y(pts[from].cumulativeNet).toFixed(1)}`;
+    for (let i = from; i < to; i++) d += `H${x(pts[i].ts).toFixed(1)}V${y(pts[i].cumulativeNet).toFixed(1)}`;
+    if (to === pts.length) d += `H${(W - padR).toFixed(1)}`;
+    plot.append(s('path', { d, fill: 'none', stroke: COLORS.line, 'stroke-width': 1.5, 'stroke-linejoin': 'round' }));
+    for (const p of vis) plot.append(s('circle', { cx: x(p.ts), cy: y(p.cumulativeNet), r, fill: p.kind === 'withdrawal' ? COLORS.withdrawal : COLORS.deposit }));
+    reset.hidden = !zoomed();
+  };
+
+  let frame = 0;
+  const schedule = () => {
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw(); });
+  };
+  // Keep the window inside the data and no narrower than minSpan.
+  const setView = (na, nb) => {
+    let span = Math.max(minSpan, Math.min(full, nb - na));
+    if (span >= full) {
+      a = t0;
+      b = t1;
+    } else {
+      const c = Math.min(Math.max((na + nb) / 2, t0 + span / 2), t1 - span / 2);
+      a = c - span / 2;
+      b = c + span / 2;
+    }
+    schedule();
+  };
+  const zoomAt = (px, factor) => {
+    const t = tAt(Math.max(padL, Math.min(padL + iw, px)));
+    const span = Math.max(minSpan, Math.min(full, (b - a) * factor));
+    const f = (t - a) / (b - a);
+    setView(t - f * span, t - f * span + span);
+  };
 
   const readout = h('div', { class: 'readout' });
+  const reset = h('button', {
+    type: 'button',
+    class: 'linkbtn zoomreset',
+    text: 'Reset zoom',
+    hidden: true,
+    on: { click: () => setView(t0, t1) },
+  });
   const idle = () =>
     readout.replaceChildren(
       'Withdrawn minus deposited: ',
       h('span', { class: ['num', signClass(last.cumulativeNet)], text: fmtMoney(last.cumulativeNet, currency, { sign: true }) }),
+      h('span', { class: 'faint', text: '  · scroll to zoom, drag to move' }),
     );
-  idle();
-  const ring = s('circle', { r: 6, fill: 'none', stroke: COLORS.marker, 'stroke-width': 1, visibility: 'hidden' });
-  svg.append(ring);
-  hoverLayer(svg, {
-    x0: padL,
-    y0: padT,
-    w: iw,
-    h: ih,
-    onMove: (px) => {
-      let best = pts[0];
-      for (const p of pts) if (Math.abs(x(p.ts) - px) < Math.abs(x(best.ts) - px)) best = p;
-      ring.setAttribute('cx', x(best.ts));
-      ring.setAttribute('cy', y(best.cumulativeNet));
-      ring.setAttribute('visibility', 'visible');
-      const wd = best.kind === 'withdrawal';
-      readout.replaceChildren(
-        h('span', { class: 'num', text: `${fmtDateTime(best.ts)}  ` }),
-        h('span', { class: wd ? 'pos' : 'neg', text: wd ? 'Withdrawal ' : 'Deposit ' }),
-        h('span', { class: 'num', text: fmtMoney(best.amount, currency) }),
-        h('span', { class: 'faint', text: '  running ' }),
-        h('span', { class: ['num', signClass(best.cumulativeNet)], text: fmtMoney(best.cumulativeNet, currency, { sign: true }) }),
-      );
-    },
-    onLeave: () => {
+
+  const localX = (e) => {
+    const rect = svg.getBoundingClientRect();
+    return ((e.clientX - rect.left) / (rect.width || 1)) * W;
+  };
+  const hover = (px) => {
+    if (!vis.length) {
       ring.setAttribute('visibility', 'hidden');
-      idle();
+      return;
+    }
+    let best = vis[0];
+    for (const p of vis) if (Math.abs(x(p.ts) - px) < Math.abs(x(best.ts) - px)) best = p;
+    ring.setAttribute('cx', x(best.ts));
+    ring.setAttribute('cy', y(best.cumulativeNet));
+    ring.setAttribute('visibility', 'visible');
+    const wd = best.kind === 'withdrawal';
+    readout.replaceChildren(
+      h('span', { class: 'num', text: `${fmtDateTime(best.ts)}  ` }),
+      h('span', { class: wd ? 'pos' : 'neg', text: wd ? 'Withdrawal ' : 'Deposit ' }),
+      h('span', { class: 'num', text: fmtMoney(best.amount, currency) }),
+      h('span', { class: 'faint', text: '  running ' }),
+      h('span', { class: ['num', signClass(best.cumulativeNet)], text: fmtMoney(best.cumulativeNet, currency, { sign: true }) }),
+    );
+  };
+  const leave = () => {
+    ring.setAttribute('visibility', 'hidden');
+    idle();
+  };
+
+  hit.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      zoomAt(localX(e), Math.exp(Math.max(-1, Math.min(1, dy * 0.0015))));
     },
+    { passive: false },
+  );
+  hit.addEventListener('dblclick', () => setView(t0, t1));
+
+  // Pointers down on the plot: one pans, two pinch.
+  const down = new Map();
+  let drag = null;
+  let pinch = null;
+  const startGesture = () => {
+    const ps = [...down.values()];
+    drag = null;
+    pinch = null;
+    if (ps.length === 1) drag = { px: ps[0], a, b, moved: false };
+    else if (ps.length >= 2) pinch = { d: Math.abs(ps[0] - ps[1]) || 1, mid: (ps[0] + ps[1]) / 2, a, b };
+  };
+  hit.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    hit.setPointerCapture(e.pointerId);
+    down.set(e.pointerId, localX(e));
+    startGesture();
+    if (down.size === 1) hover(localX(e));
   });
+  hit.addEventListener('pointermove', (e) => {
+    const px = localX(e);
+    if (!down.has(e.pointerId)) {
+      hover(px);
+      return;
+    }
+    down.set(e.pointerId, px);
+    if (pinch && down.size >= 2) {
+      const [p1, p2] = [...down.values()];
+      const span = (pinch.b - pinch.a) * (pinch.d / (Math.abs(p1 - p2) || 1));
+      const tMid = pinch.a + ((pinch.mid - padL) / iw) * (pinch.b - pinch.a);
+      const f = ((p1 + p2) / 2 - padL) / iw;
+      setView(tMid - f * span, tMid - f * span + span);
+      ring.setAttribute('visibility', 'hidden');
+    } else if (drag) {
+      const dx = px - drag.px;
+      if (!drag.moved && Math.abs(dx) < 3) {
+        hover(px);
+        return;
+      }
+      if (!drag.moved) {
+        drag.moved = true;
+        hit.style.cursor = 'grabbing';
+        ring.setAttribute('visibility', 'hidden');
+      }
+      const dt = (dx / iw) * (drag.b - drag.a);
+      setView(drag.a - dt, drag.b - dt);
+    }
+  });
+  const up = (e) => {
+    if (!down.delete(e.pointerId)) return;
+    hit.style.cursor = 'grab';
+    startGesture();
+  };
+  hit.addEventListener('pointerup', up);
+  hit.addEventListener('pointercancel', up);
+  hit.addEventListener('pointerleave', (e) => {
+    if (!down.size) leave();
+  });
+
+  draw();
+  idle();
   const legend = h(
     'div',
     { class: 'legend' },
     h('span', null, h('i', { class: 'sw', style: { background: COLORS.deposit } }), 'Deposit'),
     h('span', null, h('i', { class: 'sw', style: { background: COLORS.withdrawal } }), 'Withdrawal'),
+    reset,
   );
   return h('div', { class: 'chart' }, readout, svg, legend);
 }
