@@ -241,6 +241,13 @@ One request every 8 seconds by default (`PULSE_GAP_MS`), about 450 an hour; the 
      reaching the feed. Counting those looks as new play without reading back to the last row would not do: the
      play that would then count was clearly lucky (upgrade wins 1.03 against 0.94 of the shown odds, case hits
      0.329 against 0.305), because only the newest page, just before the win, was read.
+     Even a complete read ends at the win the feed showed, so its last part leans lucky too: from 1.13 to 1.13.1,
+     on 10 and 11 December 2026, the rows from the last 2 hours of such reads won 1.29 to 1.39 times the shown
+     chance at 10-15%, against 0.93 to 1.03 for their older rows, and the "right now" upgrade card read about 1.1
+     to 1.25 all day. Since 1.14 each such look is saved as a "found again" time (`monitor_found`), and
+     `monitor_derive()` leaves out the rows from 2 hours before to 30 minutes after it, as around the first
+     discovery. The rows already stored were marked the same way from their arrival (migration
+     `20261212000000_monitor_found.sql`).
    - 2 × **follow**: one of the two lists of a followed player about every 90 s, for 2 hours after they were found.
    - 3 × **revisit a player playing now**, 1 × **any revisit that is due**: every player the feed has shown is
      remembered (up to 8,000, about everyone who played in the last week, for 14 days after they were last seen;

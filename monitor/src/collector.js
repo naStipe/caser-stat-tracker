@@ -36,6 +36,12 @@
 // (the items the feed showed for that player) are left out of their history, or every sampled player
 // would start with a big win. History rows are marked `back`. A player is followed for a fixed time
 // after being found, the same for winners and losers.
+// A known player the feed shows again is read back to the newest row seen before (see backfill). That read
+// ends at a win the feed picked, so the play just before it leans lucky: on 2026-12-10 and 11 the rows from
+// the last 2 hours of such reads won 1.29 to 1.39 times the shown chance at 10-15% against 0.93 to 1.03 for
+// the older rows of the same reads. Each such look is saved as a "found again" time (saveFound,
+// monitor_found), and monitor_derive() leaves out the rows from 2 hours before to 30 minutes after it, as
+// it does around the first discovery.
 //
 // Page size: the site's own pages ask for 50 rows. The collector asks for `tryPageSize` (100) once and
 // keeps it if the site sends more than 50 rows, or falls back to 50.
@@ -148,6 +154,7 @@ function importKnown(k, t, opt) {
  * @param {(id: string) => Promise<string>} o.hashUser
  * @param {(rows: any[]) => Promise<void>} o.saveRows
  * @param {(sample: any) => Promise<void>} o.saveVolume
+ * @param {(f: {u: string, ts: number}) => Promise<void>} [o.saveFound]  a known player looked at again because the feed showed them
  * @param {() => number} [o.now]
  * @param {(ms: number) => Promise<void>} [o.sleep]
  * @param {() => void} [o.onChange]  status changed
@@ -160,7 +167,7 @@ function importKnown(k, t, opt) {
  * @param {(id: number, fields: any) => Promise<void>} [o.updateFetch]  progress of that read
  * @param {Partial<typeof DEFAULTS>} [o.options]
  */
-export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveFeed = async () => {}, loadWatch = async () => [], saveCaseSnap = async () => {}, saveCaseHits = async () => {}, nextFetch = async () => null, updateFetch = async () => {}, now = Date.now, sleep, onChange, onEvent, initial = {}, options = {} }) {
+export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveFeed = async () => {}, saveFound = async () => {},loadWatch = async () => [], saveCaseSnap = async () => {}, saveCaseHits = async () => {}, nextFetch = async () => null, updateFetch = async () => {}, now = Date.now, sleep, onChange, onEvent, initial = {}, options = {} }) {
   const opt = { ...DEFAULTS, ...options };
   const prices = new CasePrices();
   const players = new Map(); // followed: site id -> {u, added, lastPolled, lastRow, seen: {upgrade, case}, nextStream}
@@ -519,11 +526,13 @@ export function createCollector({ getJson, hashUser, saveRows, saveVolume, saveF
     const u = await hashUser(id);
     const k = remember(id);
     // A player looked at before (the feed shows them again later) is read back to the newest row seen before.
-    // When that read is complete, it holds all their play since, whatever it won: new play, and where they
-    // were found stays put. When it is not (more pages than `relookPages`), only the part just before the
-    // win was read, which is picked for being lucky: it is history, so it counts as being found again and
-    // the play around it is left out, as before 1.13.
+    // When that read is complete, it holds all their play since: new play, and where they were first found
+    // stays put. But it ends at the win the feed showed, so its last part is picked for being lucky: the time
+    // of this look is saved as "found again", and the rows from 2 hours before to 30 minutes after it are left
+    // out (monitor_derive). When the read is not complete (more pages than `relookPages`), only the part just
+    // before the win was read: it is history, so it counts as being found again, as before 1.13.
     const looked = { upgrade: k.hist.upgrade !== undefined, case: k.hist.case !== undefined };
+    if (looked.upgrade || looked.case) await saveFound({ u, ts: now() });
     if (skip?.size && !(looked.upgrade && looked.case)) skips.set(id, new Set([...(skips.get(id) ?? []), ...skip]));
     const seen = { upgrade: new Set(), case: new Set() };
     const cut = now() - opt.historyMs;

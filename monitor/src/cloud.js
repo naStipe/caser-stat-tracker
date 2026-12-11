@@ -40,7 +40,7 @@ export function createCloud({ fetch, url, key }) {
      * Adds rows, volume samples and drop-line colour counts. A row read again replaces the stored one (that
      * fills in columns older versions did not send); a volume sample or feed count already there is left as it is.
      */
-    async push(rows, volume, feed = [], snaps = [], hits = []) {
+    async push(rows, volume, feed = [], snaps = [], hits = [], found = []) {
       // Rows marked addOnly (the case-list re-read) never replace a stored row; the rest do.
       for (const [list, resolution] of [[rows.filter((r) => !r.addOnly), 'merge-duplicates'], [rows.filter((r) => r.addOnly), 'ignore-duplicates']]) {
         if (!list.length) continue;
@@ -88,6 +88,11 @@ export function createCloud({ fetch, url, key }) {
         await insert('monitor_case_hits', 'slug,drop_id', [...byKey.values()].map((x) => ({
           slug: x.slug, drop_id: x.dropId, ts: Math.round(x.ts), item: String(x.item).slice(0, 200), price: x.price,
         })), 'ignore-duplicates');
+      }
+      // After the rows: monitor_derive() marks the rows around each time, also those already derived.
+      if (found.length) {
+        const byKey = new Map(found.map((f) => [`${f.u}/${Math.round(f.ts)}`, f]));
+        await insert('monitor_found', 'u,ts', [...byKey.values()].map((f) => ({ u: f.u, ts: Math.round(f.ts) })), 'ignore-duplicates');
       }
     },
     /** The oldest player read the dashboard asked for and the monitor has not finished: {id, player, slug} or null. */

@@ -128,6 +128,7 @@ export async function createMonitor({ env, fetch: fetchFn, version, log = consol
   state.pendingFeed ||= [];
   state.pendingSnaps ||= [];
   state.pendingHits ||= [];
+  state.pendingFound ||= [];
   state.pendingEvents ||= [];
 
   let saving = Promise.resolve();
@@ -173,6 +174,10 @@ export async function createMonitor({ env, fetch: fetchFn, version, log = consol
     saveFeed: async (f) => {
       state.pendingFeed.push(f);
       if (state.pendingFeed.length > MAX_PENDING_VOLUME) state.pendingFeed = state.pendingFeed.slice(-MAX_PENDING_VOLUME);
+    },
+    saveFound: async (f) => {
+      state.pendingFound.push(f);
+      if (state.pendingFound.length > MAX_PENDING_VOLUME) state.pendingFound = state.pendingFound.slice(-MAX_PENDING_VOLUME);
     },
     loadWatch: () => cloud.watchList(),
     nextFetch: () => cloud.nextFetch(),
@@ -258,15 +263,17 @@ export async function createMonitor({ env, fetch: fetchFn, version, log = consol
     const feed = state.pendingFeed.slice();
     const snaps = state.pendingSnaps.slice();
     const hits = state.pendingHits.slice();
+    const found = state.pendingFound.slice();
     const events = state.pendingEvents.slice();
     try {
-      if (rows.length || volume.length || feed.length || snaps.length || hits.length) await cloud.push(rows, volume, feed, snaps, hits);
+      if (rows.length || volume.length || feed.length || snaps.length || hits.length || found.length) await cloud.push(rows, volume, feed, snaps, hits, found);
       pushed += rows.length;
       state.pendingRows = state.pendingRows.slice(rows.length);
       state.pendingVolume = state.pendingVolume.slice(volume.length);
       state.pendingFeed = state.pendingFeed.slice(feed.length);
       state.pendingSnaps = state.pendingSnaps.slice(snaps.length);
       state.pendingHits = state.pendingHits.slice(hits.length);
+      state.pendingFound = state.pendingFound.slice(found.length);
       if (events.length) await cloud.events(events);
       state.pendingEvents = state.pendingEvents.slice(events.length);
       if (now() - lastPrune >= PRUNE_EVERY_MS) {

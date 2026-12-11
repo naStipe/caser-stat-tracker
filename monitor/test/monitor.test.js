@@ -1006,6 +1006,7 @@ function pagedSite({ upgrades = 0, cases = 0, stepMs = 30 * 60000, cap = Infinit
 function run(site, { budget, options = {}, initial } = {}) {
   let t = T0;
   const saved = [];
+  const found = [];
   const events = [];
   let left = budget;
   const c = createCollector({
@@ -1015,6 +1016,7 @@ function run(site, { budget, options = {}, initial } = {}) {
     },
     hashUser: async (id) => `h${id}`,
     saveRows: async (rows) => saved.push(...rows),
+    saveFound: async (f) => found.push(f),
     saveVolume: async () => {},
     onEvent: (e) => events.push(e),
     now: () => t,
@@ -1024,7 +1026,7 @@ function run(site, { budget, options = {}, initial } = {}) {
     initial,
     options: { gapMs: 1000, ...options },
   });
-  return { c, saved, events, now: () => t, done: c.start() };
+  return { c, saved, found, events, now: () => t, done: c.start() };
 }
 
 test('collector: reads a found player history back 7 days with larger pages when the site allows them', async () => {
@@ -1403,11 +1405,23 @@ test('collector: a known player shown in the feed again is not found again: thei
     rescanKey: 'custom-cases-2026-11-16',
     known: [{ id: '7', seen: T0 - 3 * 3600e3, revisited: T0, newest: { upgrade: T0 - 60 * 60000, case: 0 }, hist: { upgrade: null, case: null } }],
   };
-  const { saved, done } = run(site, { budget: 5, initial });
+  const { saved, found, done } = run(site, { budget: 5, initial });
   await done;
   const mine = saved.filter((r) => r.kind === 'upgrade');
   assert.equal(mine.length, 2, 'only the rows newer than the last seen');
   assert.ok(mine.every((r) => !r.back), 'not history, so where the player was found stays put');
+  // The read ends at the win the feed showed: the time of the look is saved, so the rows around it are left out.
+  assert.equal(found.length, 1);
+  assert.equal(found[0].u, 'h7');
+  assert.ok(found[0].ts >= T0 && found[0].ts >= Math.max(...mine.map((r) => r.ts)), 'the look comes after the rows it read');
+});
+
+test('collector: a player the feed shows for the first time is not saved as found again', async () => {
+  const site = pagedSite({ upgrades: 4 });
+  const { saved, found, done } = run(site, { budget: 5, initial: { profileProbed: true, rescanKey: 'custom-cases-2026-11-16' } });
+  await done;
+  assert.ok(saved.some((r) => r.kind === 'upgrade' && r.back), 'the first look is history');
+  assert.equal(found.length, 0);
 });
 
 test('collector: a known player shown again after more play than a re-look reads is found again', async () => {
