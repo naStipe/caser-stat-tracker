@@ -774,17 +774,22 @@ function glanceCard(kind, width) {
   const byChance = c.bands && c.bands.some((b) => b.n > 0)
     ? h('div', { class: 'facts by-chance' }, h('span', { class: 'faint', text: 'Wins by chance:' }), c.bands.map(bandFact)) : null;
 
-  // The next window, in one line. The link is about wins or hits; money after is checked separately.
+  // The next window, in one line, read from the newest window (the early read, as the signal alert does) when there
+  // is one: the window after the card's settled window is usually over already. The link is about wins or hits;
+  // money after is checked separately.
   const p = view.persistence[kind][m];
+  const src = view.early?.[kind] ?? c;
+  const srcName = src === c ? 'this window' : 'the newest window';
   const strong = (p.verdict === 'carry' || p.verdict === 'reverse') && Math.abs(p.r) >= STRONG_R;
-  const nextZ = strong && ok(c.z) ? p.r * c.z : null;
-  const lean = ok(nextZ) && Math.abs(c.z) >= 1 ? (nextZ > 0 ? 'up' : 'down') : null;
+  const nextZ = strong && src.strength !== 'few' && ok(src.z) ? p.r * src.z : null;
+  const lean = ok(nextZ) && Math.abs(src.z) >= 1 ? (nextZ > 0 ? 'up' : 'down') : null;
   const money = moneyVerdict(p.money, lean);
   const more = kind === 'upgrade' ? 'wins' : 'hits';
   const nextText = p.verdict === 'few' ? `not enough history to tell yet (${fmtInt(p.pairs)} of 20 pairs)`
-    : p.verdict === 'none' ? 'this window says nothing about it (over 7 days, one window did not predict the next)'
-    : !strong ? 'only a weak link to this window, no clear direction'
-    : !lean ? 'likely close to normal, like this one'
+    : p.verdict === 'none' ? `${srcName} says nothing about it (over 7 days, one window did not predict the next)`
+    : !strong ? `only a weak link to ${srcName}, no clear direction`
+    : src.strength === 'few' ? `${srcName} has too few ${what} or players to tell`
+    : !lean ? `likely close to normal, like ${srcName}`
     : `${lean === 'up' ? `more ${more}` : `fewer ${more}`} likely (z about ${signed(nextZ)})${
         money === 'more' ? ', and more money back' : money === 'less' ? ', and less money back'
         : money === 'same' ? `, but not ${lean === 'up' ? 'more' : 'less'} money back` : ''}`;
@@ -822,7 +827,8 @@ function glanceCard(kind, width) {
     facts,
     byChance,
     earlyLine(kind),
-    h('div', { class: ['predicts', nextCls] }, h('span', { class: 'faint', text: `Next ${durationText(m)}: ` }), nextText),
+    h('div', { class: ['predicts', nextCls], title: `Read from ${srcName}, ${clock(src.from)}–${clock(src.to)}.` },
+      h('span', { class: 'faint', text: `Next, ${clock(src.to)}–${clock(src.to + m * 60000)}: ` }), nextText),
     help);
 }
 
