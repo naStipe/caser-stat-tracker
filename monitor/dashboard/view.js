@@ -45,6 +45,8 @@ export const GLANCE_SPAN = 6 * HOUR;
 /** How late rows arrive is measured (report.lag); with too few measured rows this is assumed. */
 export const DEFAULT_LAG = 30 * MIN;
 export const MAX_LAG = 2 * HOUR;
+/** The newest window is read this long after it ends, as the signal alert does by default (SIGNAL_EARLY_MIN). */
+export const EARLY_READ = 20 * MIN;
 const MIN_LAG_ROWS = 200;
 
 /** Window sizes that give a range between MIN_WINDOWS and MAX_WINDOWS windows. */
@@ -590,7 +592,7 @@ export function tailCounts(ranked) {
 export function buildReport({ report, cmp, week = null, predict = null, heatReport = null, compareMinutes = 60, volume = [], volRecent = [], volBase = [], feed = [], spec, now }) {
   const series = (report?.series ?? []).map(cleanRow);
   const settled = settledAt(report?.lag ?? cmp?.lag, now);
-  const out = { now, spec, settled, kinds: {}, compare: {}, compareMoney: {}, glance: {}, heat: {}, hours: {}, totals: {}, excluded: {} };
+  const out = { now, spec, settled, kinds: {}, compare: {}, early: {}, compareMoney: {}, glance: {}, heat: {}, hours: {}, totals: {}, excluded: {} };
   const len = compareMinutes * MIN;
   const cmpRows = (cmp?.series ?? []).map(cleanRow);
   const cs = compareSpec(now, compareMinutes);
@@ -644,6 +646,12 @@ export function buildReport({ report, cmp, week = null, predict = null, heatRepo
     const bi = rowIndex(kind, sb);
     out.compare[kind] = { ...againstNormal(ri), from: settled.at - len, to: settled.at, before: compareIndex(rowCounts(kind, sr), rowCounts(kind, sb)), base: bi,
       bands: kind === 'upgrade' ? windowBands(cmp?.pb5, settled.at - len, settled.at) : null };
+    // The newest whole window, read EARLY_READ after it ends from the rows in so far, as the signal alert reads it.
+    // Only when it is newer than the compared (settled) window; null otherwise.
+    const eTo = Math.floor((now - EARLY_READ) / len) * len;
+    out.early[kind] = eTo > settled.at
+      ? { ...againstNormal(clusterIndex(rowIndex(kind, sumRows(inPart(eTo - len, eTo))), windowPlayers(cmp?.pl, kind, eTo - len, eTo))), from: eTo - len, to: eTo }
+      : null;
     out.compareMoney[kind] = compareRatios(
       { n: sr.n ?? 0, players: sr.players ?? 0, sx: sr.sx ?? 0, sy: sr.sy ?? 0, gxx: sr.gxx ?? 0, gyy: sr.gyy ?? 0, gxy: sr.gxy ?? 0 },
       { n: sb.n ?? 0, players: sb.players ?? 0, sx: sb.sx ?? 0, sy: sb.sy ?? 0, gxx: sb.gxx ?? 0, gyy: sb.gyy ?? 0, gxy: sb.gxy ?? 0 },

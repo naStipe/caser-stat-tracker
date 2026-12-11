@@ -53,7 +53,10 @@ Sections:
 - **right now**, one card each for upgrades and cases: the last 30 minutes (or hour) up to the settled time against
   normal, described rather than judged: "within normal noise" under 2 standard errors, "slightly high/low, often
   chance" from 2 to 3 (checked every 30 minutes, about 2 a day happen by chance), "unusually high/low" from 3 (about
-  once a week by chance), the only case shown in green or red. A line shows the last 6 hours (each point the 30
+  once a week by chance), the only case shown in green or red. The card's title gives that window's clock times and
+  age (up to 2 hours old while rows arrive late). Under it a "Newest" line reads the newest whole window 20 minutes
+  after it ends, from the rows in so far: the window the signal alerts read, so an alert can be found on the card.
+  A line shows the last 6 hours (each point the 30
   minutes or hour before it, with its 95% range; dashed while rows are still arriving; grey dots when fewer than
   5 players made the window, and its range counts each player as one draw, so a window made of one player's
   streak is not 300 independent opens), and each card says whether

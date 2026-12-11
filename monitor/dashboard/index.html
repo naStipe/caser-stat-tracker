@@ -813,7 +813,7 @@ function glanceCard(kind, width) {
   return h('section', { class: cls },
     h('div', { class: 'glance-top' },
       h('div', null,
-        h('div', { class: 'kind', text: `${NAMES[kind][0]}, last ${durationText(m)}` }),
+        h('div', { class: 'kind', title: 'The newest window with most of its rows in. Rows keep arriving for hours, so the card waits for them (at most 2 hours).', text: `${NAMES[kind][0]}, ${clock(c.from)}–${clock(c.to)} · ${agoText(view.now - c.to)}` }),
         h('div', { class: 'headline', text: word }),
         badges.length ? h('div', { class: 'badges' }, badges) : null),
       h('div', { class: ['big', 'num', !ok(c.index) || c.strength === 'few' ? 'faint' : cls === 'good' ? 'pos' : cls === 'bad' ? 'neg' : ''] }, fmt2(c.index), h('small', { text: kind === 'upgrade' ? '× normal' : '× usual hits' }),
@@ -821,8 +821,31 @@ function glanceCard(kind, width) {
     glanceLine({ kind, width }),
     facts,
     byChance,
+    earlyLine(kind),
     h('div', { class: ['predicts', nextCls] }, h('span', { class: 'faint', text: `Next ${durationText(m)}: ` }), nextText),
     help);
+}
+
+/** "45 min ago" or "2 h ago". */
+const agoText = (ms) => {
+  const min = Math.max(0, Math.round(ms / 60000));
+  return min < 90 ? `${min} min ago` : `${fmt(min / 60, min % 60 ? 1 : 0)} h ago`;
+};
+
+/**
+ * The newest whole window, read 20 minutes after it ends from the rows in so far: what the signal alert reads, so
+ * an alert can be found on the card. Coloured at z 2 or more; null when the card's own window is that new.
+ */
+function earlyLine(kind) {
+  const e = view.early?.[kind];
+  if (!e) return null;
+  const what = NAMES[kind][1];
+  const label = h('span', { class: 'faint', text: `Newest, ${clock(e.from)}–${clock(e.to)} (early read): ` });
+  if (e.strength === 'few') return h('div', { class: 'predicts muted' }, label, e.thin ? `only ${fmtInt(e.players)} players, too few to judge` : `${fmtInt(e.n)} ${what} so far, too few to judge`);
+  const cls = e.strength === 'noise' ? null : e.z > 0 ? 'pos' : 'neg';
+  return h('div', { class: 'predicts', title: 'Rows for this window are still arriving, so it can still move a lot. The signal alerts read windows at this age.' }, label,
+    h('span', { class: ['num', cls], text: `${fmt2(e.index)}×` }),
+    h('span', { class: 'faint num', text: ` (z ${signed1(e.z)}, ${fmtInt(e.n)} ${what}${ok(e.players) ? `, ${fmtInt(e.players)} players` : ''})` }));
 }
 
 /** How complete the compared window probably is, from monitor_arrival (loaded after the rest of the page): {a, text}. */

@@ -748,6 +748,13 @@ test('dashboard view: windows, comparison, heat map and tables from the report',
   assert.equal(v.compare.upgrade.base.index, 1);
   assert.equal(v.compare.upgrade.before.verdict, 'better');
   assert.equal(v.compare.case.verdict, 'few');
+  assert.equal(v.early.upgrade, null, 'no newer window than the compared one when rows arrive within minutes');
+  // With rows 2 hours late, the newest whole window 20 minutes old is read early, apart from the compared one.
+  const late = buildReport({ report: { ...report, lag: { rows: 500, p50: HOUR, p80: 9 * HOUR } }, cmp: { series: cmpSeries.map((r) => ({ ...r })), phases: [phaseRow] }, compareMinutes: 30, spec, now });
+  const eTo = Math.floor((now - 20 * 60000) / (30 * 60000)) * 30 * 60000;
+  assert.equal(late.early.upgrade.to, eTo);
+  assert.equal(late.early.upgrade.from, eTo - 30 * 60000);
+  assert.ok(late.early.upgrade.to > late.compare.upgrade.to);
   // Glance: one point per step over 6 hours; the one at the settled time is the compared part.
   const g = v.glance.upgrade;
   assert.equal(g.points.length, 6 * 12 + 1);

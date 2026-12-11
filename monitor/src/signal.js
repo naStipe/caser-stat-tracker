@@ -140,7 +140,7 @@ const int = (v) => Math.round(num(v)).toLocaleString('en-US');
 /**
  * The message for a change of state, or null when nothing changed (or the new state is unknown).
  * Kept short: what the window was, what is expected next, whether that has meant more money, and how fresh it is.
- * The dashboard card colours a window green only at z 3 or more, so it rarely shows what this alert reports.
+ * The card's big number is the settled window, up to 2 hours older; its "Newest" line reads the window this alert reads.
  */
 export function message(prev, cur, { clock, openedAt } = {}) {
   if (cur.state === 'unknown' || cur.state === (prev ?? 'closed')) return null;
@@ -159,7 +159,7 @@ export function message(prev, cur, { clock, openedAt } = {}) {
     return {
       code: `signal-${cur.kind}-open`,
       title: `${Name}: more ${what} than usual`,
-      text: [line, `Next 30 min: likely a bit above normal too (z about ${signed(cur.nextZ)}).`, money, fresh, 'The dashboard marks a window green only at z 3 or more, so it may show this as normal.'].join('\n'),
+      text: [line, `Next 30 min: likely a bit above normal too (z about ${signed(cur.nextZ)}).`, money, fresh, 'On the dashboard card this is the "Newest" line; the card\'s big number is an older window, about 2 hours back.'].join('\n'),
     };
   }
   const since = openedAt ? ` Started ${t(openedAt)}.` : '';
