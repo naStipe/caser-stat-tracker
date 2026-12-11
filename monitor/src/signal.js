@@ -166,6 +166,44 @@ export function message(prev, cur, { clock, openedAt } = {}) {
   return { code: `signal-${cur.kind}-closed`, title: `${Name}: back to normal`, text: [line + since, fresh].join('\n') };
 }
 
+const SUMMED = ['n', 'x', 'y', 'nw', 'w', 'pe', 'pe2', 'hits'];
+
+/**
+ * Collects cells, summing those before `keepFrom` over players: one cell per slot, kind, band, phase and case.
+ * Only windowCheck() reads single players, and only for the newest window; normals() and seriesFromCells() are
+ * sums, so they come out the same. Seven days of per-player cells (over 500,000 since the slots became 15 minutes)
+ * filled the monitor's 256 MB and it ran out of memory; summed they are about a sixth of that.
+ */
+export function cellCompactor(keepFrom) {
+  const kept = [];
+  const groups = new Map();
+  return {
+    add(list) {
+      for (const c of list) {
+        if (!(num(c.slot) < keepFrom)) { kept.push(c); continue; }
+        const key = `${c.slot}|${c.kind}|${c.band}|${c.phase}|${c.slug}`;
+        let g = groups.get(key);
+        if (!g) {
+          g = { slot: num(c.slot), kind: c.kind, u: null, band: c.band, phase: c.phase, slug: c.slug };
+          for (const f of SUMMED) g[f] = 0;
+          groups.set(key, g);
+        }
+        // A cell cellCounts() leaves out adds only its stake and return, as in seriesFromCells().
+        const counted = c.kind === 'upgrade' ? num(c.nw) > 0 : num(c.n) > 0;
+        for (const f of counted ? SUMMED : ['x', 'y']) g[f] += num(c[f]);
+      }
+    },
+    rows: () => [...groups.values()].concat(kept),
+  };
+}
+
+/** `cells` with those before `keepFrom` summed over players (see cellCompactor). */
+export function compactCells(cells, keepFrom) {
+  const acc = cellCompactor(keepFrom);
+  acc.add(cells);
+  return acc.rows();
+}
+
 /** Lag from a sample of rows ({ts, added}): the inputs settledAt() takes. */
 export function lagFromSample(rows) {
   const d = rows.map((r) => num(r.added) - num(r.ts)).filter((x) => x >= 0).sort((a, b) => a - b);
@@ -207,8 +245,12 @@ export function createSignal({ cloud, notifier, state, persist, event, log = con
     return lagFromSample(sample);
   }
 
-  async function readCells(from, to) {
-    return cloud.selectAll(`/rest/v1/monitor_hourly?${cols}&slot=gte.${from}&slot=lt.${to}&kind=in.(${kinds.join(',')})&order=slot,kind,u,band,phase,sb,slug`);
+  /** Cells of [from, to), those before `keepFrom` summed over players page by page. */
+  async function readCells(from, to, keepFrom) {
+    const acc = cellCompactor(keepFrom);
+    const rest = await cloud.selectAll(`/rest/v1/monitor_hourly?${cols}&slot=gte.${from}&slot=lt.${to}&kind=in.(${kinds.join(',')})&order=slot,kind,u,band,phase,sb,slug`, (page) => acc.add(page));
+    if (Array.isArray(rest)) acc.add(rest);
+    return acc.rows();
   }
 
   async function tick() {
@@ -223,14 +265,17 @@ export function createSignal({ cloud, notifier, state, persist, event, log = con
       if (to <= lastTo) return;
       const from = to - 7 * DAY - SLOT;
       // All 7 days every 6 hours (history reads keep filling old windows); the last 6 hours on every run.
+      // Single players are kept only from the window read on (and the last 6 hours, which are read again anyway).
+      const recentFrom = Math.floor((t - 6 * HOUR) / SLOT) * SLOT;
+      const keepFrom = Math.min(recentFrom, to - SLOT);
       if (!cells || t - cellsAt > 6 * HOUR) {
-        cells = await readCells(from, t + HOUR);
+        cells = null; // let the old copy go before reading the new one
+        cells = await readCells(from, t + HOUR, keepFrom);
         cellsAt = t;
         cal = await cloud.select('/rest/v1/monitor_cal?select=band,phase,w,ew');
       } else {
-        const recentFrom = Math.floor((t - 6 * HOUR) / SLOT) * SLOT;
-        const fresh = await readCells(recentFrom, t + HOUR);
-        cells = cells.filter((c) => c.slot >= from && c.slot < recentFrom).concat(fresh);
+        const fresh = await readCells(recentFrom, t + HOUR, keepFrom);
+        cells = compactCells(cells.filter((c) => c.slot >= from && c.slot < recentFrom), keepFrom).concat(fresh);
       }
       lastTo = to;
       for (const kind of kinds) {

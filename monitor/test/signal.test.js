@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normals, cellCounts, seriesFromCells, windowCheck, evaluate, message, lagFromSample, createSignal } from '../src/signal.js';
+import { normals, cellCounts, seriesFromCells, windowCheck, evaluate, message, lagFromSample, createSignal, compactCells } from '../src/signal.js';
 
 const SLOT = 30 * 60000;
 const start = Date.parse('2026-11-27T00:00:00Z');
@@ -54,6 +54,29 @@ test('signal: a window carried by its 3 luckiest players does not count without 
   assert.ok(w.z > 1);
   assert.equal(w.rest.players, 7);
   assert.ok(w.rest.z < 1, "without them the window is not high");
+});
+
+test('signal: cells summed over players before the window give the same reading as per-player cells', () => {
+  const ups = [];
+  for (let i = 0; i < 61; i++) for (let p = 0; p < 8; p++) {
+    ups.push({ slot: start + i * SLOT, kind: 'upgrade', u: `p${p}`, band: p % 2 ? 'a' : 'b', phase: p % 3, slug: null, n: 0, x: 50, y: 48, nw: 10, w: 3 + ((i >> 2) % 2) * 2 + (p === 0 ? 1 : 0), pe: 3, pe2: 0.9, hits: 0 });
+    // An upgrade cell without counted rows still carries stake and return.
+    if (p === 0) ups.push({ slot: start + i * SLOT, kind: 'upgrade', u: 'q', band: 'a', phase: 0, slug: null, n: 0, x: 7, y: 5, nw: 0, w: 0, pe: 1, pe2: 0.2, hits: 0 });
+  }
+  const cells = caseCells(61).concat(ups);
+  const cal = [{ band: 'a', phase: 0, w: 30, ew: 20 }];
+  const settled = start + 61 * SLOT;
+  const small = compactCells(cells, start + 60 * SLOT);
+  assert.ok(small.length < cells.length / 2);
+  for (const kind of ['case', 'upgrade']) {
+    const a = evaluate(cells, cal, kind, settled, settled);
+    const b = evaluate(small, cal, kind, settled, settled);
+    assert.equal(b.state, a.state);
+    assert.ok(Math.abs(b.p.r - a.p.r) < 1e-9);
+    assert.ok(Math.abs(b.w.z - a.w.z) < 1e-9);
+    assert.equal(b.w.rest.players, a.w.rest.players);
+  }
+  assert.deepEqual(compactCells(small, start + 60 * SLOT), small);
 });
 
 test('signal: green when hits carry and the window is high without its top players; closed when it is not', () => {

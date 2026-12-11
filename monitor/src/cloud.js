@@ -104,13 +104,17 @@ export function createCloud({ fetch, url, key }) {
       const list = await call('GET', path, undefined, undefined, true);
       return Array.isArray(list) ? list : [];
     },
-    /** Every row of a read, 1000 at a time (the server's page size). The path needs an order for stable pages. */
-    async selectAll(path) {
+    /**
+     * Every row of a read, 1000 at a time (the server's page size). The path needs an order for stable pages.
+     * With `onPage` each page goes to it instead of being kept, so a big read never sits in memory whole.
+     */
+    async selectAll(path, onPage) {
       const out = [];
       for (let off = 0; ; off += BATCH) {
         const list = await call('GET', `${path}&limit=${BATCH}&offset=${off}`, undefined, undefined, true);
         if (!Array.isArray(list)) break;
-        out.push(...list);
+        if (onPage) onPage(list);
+        else out.push(...list);
         if (list.length < BATCH) break;
       }
       return out;
